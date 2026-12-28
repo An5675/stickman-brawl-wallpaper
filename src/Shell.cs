@@ -20,6 +20,7 @@ namespace StickBrawl
         WebServer server;
         bool pageReady;
         bool pausedNow;
+        ToolStripMenuItem brightMenu;
         readonly Dictionary<string, string> sent = new Dictionary<string, string>();
 
         public Shell()
@@ -100,6 +101,10 @@ namespace StickBrawl
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.IsZoomControlEnabled = false;
             core.SetVirtualHostNameToFolderMapping("stickbrawl.local", WwwDir, CoreWebView2HostResourceAccessKind.Allow);
+            // The picture background asks for file:///<path>: the page lives on https, where Chromium
+            // refuses local files, so these requests are served here.
+            core.AddWebResourceRequestedFilter("file:///*", CoreWebView2WebResourceContext.All);
+            core.WebResourceRequested += OnLocalFileRequest;
             core.NavigationCompleted += delegate
             {
                 pageReady = true;
@@ -194,6 +199,8 @@ namespace StickBrawl
                 Put(all, "gamespeed", opt.Speed.ToString());
                 Put(all, "figurescale", opt.Scale.ToString());
                 Put(all, "backgroundtheme", Q(opt.Bg));
+                Put(all, "picturefile", Q(PicturePath()));
+                Put(all, "picturebrightness", opt.PictureBright.ToString());
                 Put(all, "weather", Q(opt.Weather));
                 Put(all, "platforms", B(opt.Platforms));
                 Put(all, "movingplatforms", B(opt.Moving));
@@ -231,6 +238,46 @@ namespace StickBrawl
                 view.CoreWebView2.ExecuteScriptAsync(ClickFx.ModeJs(opt.ClickFx));
             }
             catch (Exception ex) { Program.Log("apply: " + ex.Message); }
+        }
+
+        // The engine does img.src = 'file:///' + cfg.picture, so the value has no leading slash and
+        // is URL-encoded (spaces, accents).
+        string PicturePath()
+        {
+            if (string.IsNullOrEmpty(opt.Picture)) return "";
+            string p = opt.Picture.Replace('\\', '/');
+            while (p.StartsWith("/")) p = p.Substring(1);
+            return Uri.EscapeUriString(p);
+        }
+
+        void OnLocalFileRequest(object sender, CoreWebView2WebResourceRequestedEventArgs e)
+        {
+            try
+            {
+                string uri = e.Request.Uri;
+                if (uri == null || !uri.StartsWith("file://", StringComparison.OrdinalIgnoreCase)) return;
+                string path = new Uri(uri).LocalPath;
+                if (path.Length > 3 && path[0] == '/' && path[2] == ':') path = path.Substring(1);   // /C:/... -> C:/...
+                if (!File.Exists(path))
+                {
+                    e.Response = view.CoreWebView2.Environment.CreateWebResourceResponse(null, 404, "Not Found", "");
+                    return;
+                }
+                var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                e.Response = view.CoreWebView2.Environment.CreateWebResourceResponse(fs, 200, "OK", "Content-Type: " + MimeOf(path));
+            }
+            catch (Exception ex) { Program.Log("localfile: " + ex.Message); }
+        }
+
+        static string MimeOf(string path)
+        {
+            string e = Path.GetExtension(path).ToLowerInvariant();
+            if (e == ".png") return "image/png";
+            if (e == ".jpg" || e == ".jpeg") return "image/jpeg";
+            if (e == ".gif") return "image/gif";
+            if (e == ".bmp") return "image/bmp";
+            if (e == ".webp") return "image/webp";
+            return "application/octet-stream";
         }
 
         // The page holds the fight while Wallpaper Engine (here: the Pause menu) says so.
@@ -279,8 +326,24 @@ namespace StickBrawl
             m.Items.Add(Combo("size", new string[] { "=75%|75", "=100%|100", "=125%|125", "=150%|150" },
                 delegate (string v) { opt.Scale = int.Parse(v); }));
 
-            m.Items.Add(Combo("bg", new string[] { "b.plain|plain", "b.dojo|dojo", "b.rooftop|rooftop", "b.comic|comic", "b.daynight|daynight", "b.arena|arena" },
-                delegate (string v) { opt.Bg = v; }));
+            var bgMenu = Combo("bg", new string[] { "b.plain|plain", "b.dojo|dojo", "b.rooftop|rooftop", "b.comic|comic", "b.daynight|daynight", "b.arena|arena", "b.picture|picture" },
+                delegate (string v) { opt.Bg = v; });
+            var picIt = new ToolStripMenuItem(Loc.T("pic.choose"));
+            picIt.Click += delegate { ChoosePicture(); };
+            bgMenu.DropDownItems.Add(picIt);
+            brightMenu = new ToolStripMenuItem(Loc.T("pic.bright"));
+            string[] bl = { "=25%|25", "=50%|50", "=75%|75", "=100%|100" };
+            for (int i = 0; i < bl.Length; i++)
+            {
+                string[] kv = bl[i].Split('|');
+                string val = kv[1];
+                var bit = new ToolStripMenuItem(kv[0].Substring(1));
+                bit.Tag = "bright:" + val;
+                bit.Click += delegate { opt.PictureBright = int.Parse(val); RefreshChecks(); Changed(); };
+                brightMenu.DropDownItems.Add(bit);
+            }
+            bgMenu.DropDownItems.Add(brightMenu);
+            m.Items.Add(bgMenu);
 
             m.Items.Add(Combo("weather", new string[] { "w.off|off", "w.rain|rain", "w.snow|snow", "w.random|random" },
                 delegate (string v) { opt.Weather = v; }));
@@ -340,6 +403,13 @@ namespace StickBrawl
             root.ForeColor = Color.White;
             root.Font = font;
             if (t == null) return;
+            // Each dropdown carries its own colours: the separator keeps its light system
+            // background unless the dropdown itself is dark.
+            if (t.DropDownItems.Count > 0)
+            {
+                t.DropDown.BackColor = Color.FromArgb(28, 32, 42);
+                t.DropDown.ForeColor = Color.White;
+            }
             foreach (ToolStripItem sub in t.DropDownItems) PaintItems(sub, font);
         }
 
@@ -413,6 +483,14 @@ namespace StickBrawl
                     s.Checked = (s.Tag as string) == cur;
                 }
             }
+            if (brightMenu != null)
+            {
+                foreach (ToolStripItem sub in brightMenu.DropDownItems)
+                {
+                    var s = sub as ToolStripMenuItem;
+                    if (s != null) s.Checked = (s.Tag as string) == "bright:" + opt.PictureBright;
+                }
+            }
         }
 
         // The language changed: rebuild the bar with the new labels.
@@ -429,6 +507,24 @@ namespace StickBrawl
             ResumeLayout();
             LayoutView();
             BuildTray();
+            Changed();
+        }
+
+        // A picture of the user as background: the engine shows it dark under its veil so the
+        // fighters stay readable.
+        void ChoosePicture()
+        {
+            using (var dlg = new OpenFileDialog())
+            {
+                dlg.Title = Loc.T("pic.choose");
+                dlg.Filter = "Images|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp";
+                string dir = Path.GetDirectoryName(opt.Picture ?? "");
+                if (dir.Length > 0 && Directory.Exists(dir)) dlg.InitialDirectory = dir;
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                opt.Picture = dlg.FileName;
+            }
+            opt.Bg = "picture";
+            RefreshChecks();
             Changed();
         }
 
@@ -530,7 +626,10 @@ namespace StickBrawl
 
         protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
         {
-            using (var p = new Pen(Edge)) e.Graphics.DrawLine(p, 4, e.Item.Height / 2, e.Item.Width - 4, e.Item.Height / 2);
+            // The separator keeps its light system background unless it is filled here too.
+            using (var b = new SolidBrush(e.Item.Owner is MenuStrip ? Bar : Drop))
+                e.Graphics.FillRectangle(b, new Rectangle(0, 0, e.Item.Width, e.Item.Height));
+            using (var p = new Pen(Edge)) e.Graphics.DrawLine(p, 6, e.Item.Height / 2, e.Item.Width - 6, e.Item.Height / 2);
         }
     }
 

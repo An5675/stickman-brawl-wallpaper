@@ -31,9 +31,15 @@ crates and barrels, items, generated sound effects, slow-motion finish and knock
 - **Hand of God**: the left-click effect (shockwave, lightning, freeze, none).
 - A menu bar drives the page's own settings (the same properties Wallpaper Engine sends
   through `applyUserProperties`): fighters, game mode, round rules, speed, figure size,
-  background, weather, platforms, moving platforms, crates, items, special styles, health bars,
+  background (incl. your own picture), weather, platforms, moving platforms, crates, items,
+  special styles, health bars,
   colours, score, sound, slow-motion finish, knockout replay, reduced flashing, always on top,
   reset size, quit.
+- **Picture background**: *Background → Picture* plus **Choose a picture…** (PNG/JPG/GIF/BMP/WEBP —
+  any image on the PC, served through WebView2's own resource hook since the page runs on
+  `https://stickbrawl.local`) and **Picture brightness** (25/50/75/100%). The engine keeps the
+  picture dark under a fixed veil so fighters, lines and crates stay readable; until it loads the
+  plain background is drawn. In the Edge fallback the picture is not available.
 - **Hand of God** — the left-click effect, default *Divine shockwave*. All four actions carry
   "divine" in their names (Divine shockwave / lightning / freeze / drag, then None).
   - *Divine shockwave*: the engine's own click blast (impact ring, crack, launch).

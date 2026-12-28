@@ -43,6 +43,9 @@ namespace StickBrawl
             new string[] { "b.comic", "Comic", "Fumetto", "Cómic", "漫画", "コミック", "코믹" },
             new string[] { "b.daynight", "Day / Night", "Giorno / Notte", "Día / Noche", "昼夜", "昼/夜", "낮/밤" },
             new string[] { "b.arena", "Arena", "Arena", "Arena", "竞技场", "アリーナ", "아레나" },
+            new string[] { "b.picture", "Picture", "Immagine", "Imagen", "图片", "画像", "그림" },
+            new string[] { "pic.choose", "Choose a picture...", "Scegli un'immagine...", "Elegir una imagen...", "选择图片...", "画像を選ぶ...", "그림 선택..." },
+            new string[] { "pic.bright", "Picture brightness", "Luminosità immagine", "Brillo de la imagen", "图片亮度", "画像の明るさ", "그림 밝기" },
 
             new string[] { "w.off", "Off", "No", "No", "无", "なし", "없음" },
             new string[] { "w.rain", "Rain", "Pioggia", "Lluvia", "雨", "雨", "비" },

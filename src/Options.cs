@@ -14,7 +14,9 @@ namespace StickBrawl
         public string Rules = "normal";        // normal | king | boss | ladder | survival | tournament
         public int Speed = 100;                // percent, 25..300
         public int Scale = 100;                // percent, 50..200
-        public string Bg = "dojo";             // plain | dojo | rooftop | comic | daynight | arena
+        public string Bg = "dojo";             // plain | dojo | rooftop | comic | daynight | arena | picture
+        public string Picture = "";            // own picture for the picture background (absolute path)
+        public int PictureBright = 100;        // picture brightness, 0..100
         public string Weather = "off";         // off | rain | snow | random
         public bool Platforms = true;
         public bool Props = true;
@@ -87,6 +89,8 @@ namespace StickBrawl
                         case "clickblast": if (v == "1") o.ClickFx = "shock"; break;   // vecchie impostazioni
                         case "clickfx": o.ClickFx = v; break;
                         case "lang": o.Lang = v; break;
+                        case "picture": o.Picture = v; break;
+                        case "picturebright": int pb; if (int.TryParse(v, out pb)) o.PictureBright = Math.Max(0, Math.Min(100, pb)); break;
                         case "volume": if (int.TryParse(v, out n)) o.Volume = Clamp(n, 0, 100); break;
                         case "bounds": o.Bounds = v; break;
                     }
@@ -124,6 +128,8 @@ namespace StickBrawl
                 sb.AppendLine("reducemotion=" + (ReduceMotion ? "1" : "0"));
                 sb.AppendLine("clickfx=" + ClickFx);
                 sb.AppendLine("lang=" + Lang);
+                sb.AppendLine("picture=" + Picture);
+                sb.AppendLine("picturebright=" + PictureBright);
                 sb.AppendLine("volume=" + Volume);
                 sb.AppendLine("bounds=" + Bounds);
                 File.WriteAllText(FilePath, sb.ToString());
