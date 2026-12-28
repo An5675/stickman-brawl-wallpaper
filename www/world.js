@@ -84,7 +84,7 @@ function resize() {
   // The joints drawn are taken once a step; a frame drawn before the next one (paused, or
   // in a hit stop) would show the bodies where they stood before the resize (issue #388)
   // An ease under way (ease.js) is over: its joints are in the world as it was before the resize
-  for (const f of fighters) if (f.W) { f.ease = f.drawn = null; f.W = f.rag ? f.rag.pts : f.joints(); f.V = f.rag ? ragView(f.rag) : f.viewJoints(); }
+  for (const f of fighters) if (f.W) { f.ease = f.drawn = null; f.tag = undefined; f.W = f.rag ? f.rag.pts : f.joints(); f.V = f.rag ? ragView(f.rag) : f.viewJoints(); }
   // Items on the floor too, or one left past the edge could never be picked up
   for (const it of items) it.x = clamp(it.x, 40, worldW - 40);
   // The props slide along their surfaces once the bodies and the items are where the resize puts
@@ -127,7 +127,10 @@ let fighters = [];
 function setFighters(v) { fighters = v; }
 const sparks = [], fx = [], shots = [];
 let shake = 0, freeze = 0, freezeGap = 0;
-function setShake(v) { shake = v; }
+// The strongest shake there is, in px at 1080p: the Picture background is painted that much larger
+// than the screen on every side (issue #988)
+const SHAKE_MOST = 13;
+function setShake(v) { shake = Math.min(v, SHAKE_MOST); }
 function setFreeze(v) { freeze = v; }
 function setFreezeGap(v) { freezeGap = v; }
 // Hit stop: the whole fight pauses for t seconds of game time at a hit. After one ends, the
@@ -196,7 +199,7 @@ const stats = { att: {}, hits: {}, whiff: 0, blocked: 0, shielded: 0, subs: 0, k
 export {
   ctx, SW, SH, dpr, S, worldW, worldH, floorTop, DEPTH, G, groundY, FIG_TOP, maxAlt, redraw,
   setRedraw, resize, TEAM_COLOR, TEAM_NAME, LANDED, HIT_STATES, SOLID, LYING,
-  SUB_STATES, isEnemy, fighters, setFighters, sparks, fx, shots, shake, freeze, freezeGap, setShake, setFreeze,
+  SUB_STATES, isEnemy, fighters, setFighters, sparks, fx, shots, shake, freeze, freezeGap, SHAKE_MOST, setShake, setFreeze,
   setFreezeGap, hitStop, victoryOf, BREATH, lastKO, setSlowmoT, setSlowmoOn, setLastKO, view,
   setView, startSlowmo, slowmoRate, slowmoZoom, slowmoView, stats
 };
