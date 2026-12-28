@@ -8,6 +8,23 @@ namespace StickBrawl
     static class ClickFx
     {
         public const string Js = @"(function(){
+  // Local pictures: the engine asks for 'file:///<path>', which Chromium refuses from an https
+  // page, so the request is turned into https://stickbrawl.local/__pic/<path>, served by the shell.
+  try {
+    var d = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+    if (d && d.set && !window.__sbPicShim) {
+      window.__sbPicShim = true;
+      Object.defineProperty(HTMLImageElement.prototype, 'src', {
+        configurable: true,
+        get: function(){ return d.get.call(this); },
+        set: function(v){
+          var s = String(v);
+          if (s.indexOf('file:///') === 0) s = 'https://stickbrawl.local/__pic/' + s.slice(8);
+          return d.set.call(this, s);
+        }
+      });
+    }
+  } catch (e) { window.__sbPicErr = String(e); }
   if (window.__sbClickReady) return 'already';
   window.__sbClickReady = true;
   window.__sbClick = { mode: 'shock', at: -9 };

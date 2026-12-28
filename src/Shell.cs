@@ -104,6 +104,7 @@ namespace StickBrawl
             // The picture background asks for file:///<path>: the page lives on https, where Chromium
             // refuses local files, so these requests are served here.
             core.AddWebResourceRequestedFilter("file:///*", CoreWebView2WebResourceContext.All);
+            core.AddWebResourceRequestedFilter("https://stickbrawl.local/__pic/*", CoreWebView2WebResourceContext.All);
             core.WebResourceRequested += OnLocalFileRequest;
             core.NavigationCompleted += delegate
             {
@@ -255,9 +256,16 @@ namespace StickBrawl
             try
             {
                 string uri = e.Request.Uri;
-                if (uri == null || !uri.StartsWith("file://", StringComparison.OrdinalIgnoreCase)) return;
-                string path = new Uri(uri).LocalPath;
+                if (uri == null) return;
+                const string picPrefix = "https://stickbrawl.local/__pic/";
+                string path;
+                if (uri.StartsWith(picPrefix, StringComparison.OrdinalIgnoreCase))
+                    path = Uri.UnescapeDataString(uri.Substring(picPrefix.Length));
+                else if (uri.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+                    path = new Uri(uri).LocalPath;
+                else return;
                 if (path.Length > 3 && path[0] == '/' && path[2] == ':') path = path.Substring(1);   // /C:/... -> C:/...
+                if (!File.Exists(path) && path.Length > 3 && path[0] == '/') path = path.Substring(1);
                 if (!File.Exists(path))
                 {
                     e.Response = view.CoreWebView2.Environment.CreateWebResourceResponse(null, 404, "Not Found", "");
