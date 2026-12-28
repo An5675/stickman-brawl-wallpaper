@@ -87,10 +87,12 @@ namespace StickBrawl
             Directory.CreateDirectory(udf);
             var env = await CoreWebView2Environment.CreateAsync(null, udf);
             view = new WebView2();
-            view.Dock = DockStyle.Fill;
             view.DefaultBackgroundColor = Color.FromArgb(17, 19, 24);
+            // Not Dock = Fill: the page must start below the menu bar, or the top of the canvas
+            // (score line and tournament bracket) ends up hidden behind it.
+            view.Dock = DockStyle.None;
             Controls.Add(view);
-            view.BringToFront();
+            LayoutView();
             await view.EnsureCoreWebView2Async(env);
             var core = view.CoreWebView2;
             core.Settings.AreDefaultContextMenusEnabled = false;
@@ -109,6 +111,19 @@ namespace StickBrawl
             core.Navigate("https://stickbrawl.local/index.html?count=" + opt.Fighters + "&mode=" + opt.Mode +
                           "&speed=" + (opt.Speed / 100.0).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture));
             Program.Log("webview ready");
+        }
+
+        void LayoutView()
+        {
+            if (view == null) return;
+            int top = bar != null ? bar.Height : 0;
+            view.Bounds = new Rectangle(0, top, ClientSize.Width, Math.Max(1, ClientSize.Height - top));
+        }
+
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            base.OnLayout(e);
+            LayoutView();
         }
 
         // When WebView2 (or its runtime) is missing the page is opened by Edge in app mode.
@@ -412,6 +427,7 @@ namespace StickBrawl
             MainMenuStrip = bar;
             bar.BringToFront();
             ResumeLayout();
+            LayoutView();
             BuildTray();
             Changed();
         }

@@ -66,6 +66,13 @@ correctly.
 current folder and runs `compila.bat`. If GitHub is unreachable it falls back to the LAN share
 `\\192.168.10.52\Wallpaper\StickBrawl`.
 
+## Engine sync
+
+The engine files in `www/` are a verbatim copy of
+[upstream `wallpaper/`](https://github.com/edwardlee23/stickman-brawl-wallpaper/tree/main/wallpaper)
+at a given commit. To sync: clone/fetch upstream, run its tests (`node --test`), then copy
+`wallpaper/*` over `www/`.
+
 ## Layout
 | Path | What |
 |---|---|
