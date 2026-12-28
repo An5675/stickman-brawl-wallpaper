@@ -522,18 +522,31 @@ namespace StickBrawl
         // fighters stay readable.
         void ChoosePicture()
         {
-            using (var dlg = new OpenFileDialog())
+            try
             {
-                dlg.Title = Loc.T("pic.choose");
-                dlg.Filter = "Images|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp";
-                string dir = Path.GetDirectoryName(opt.Picture ?? "");
-                if (dir.Length > 0 && Directory.Exists(dir)) dlg.InitialDirectory = dir;
-                if (dlg.ShowDialog(this) != DialogResult.OK) return;
-                opt.Picture = dlg.FileName;
+                string chosen = null;
+                using (var dlg = new OpenFileDialog())
+                {
+                    dlg.Title = Loc.T("pic.choose");
+                    dlg.Filter = "Images|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp";
+                    // Path.GetDirectoryName throws on an empty or malformed path
+                    string dir = "";
+                    try { if (!string.IsNullOrEmpty(opt.Picture)) dir = Path.GetDirectoryName(opt.Picture) ?? ""; } catch { }
+                    if (dir.Length > 0 && Directory.Exists(dir)) dlg.InitialDirectory = dir;
+                    if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                    chosen = dlg.FileName;
+                }
+                if (string.IsNullOrEmpty(chosen)) return;
+                opt.Picture = chosen;
+                opt.Bg = "picture";
+                RefreshChecks();
+                Changed();
             }
-            opt.Bg = "picture";
-            RefreshChecks();
-            Changed();
+            catch (Exception ex)
+            {
+                Program.Log("picture: " + ex.Message);
+                MessageBox.Show("Could not open the picture: " + ex.Message, "Stickman Brawl");
+            }
         }
 
         void Changed()
