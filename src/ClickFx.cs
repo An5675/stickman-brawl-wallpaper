@@ -19,7 +19,7 @@ namespace StickBrawl
         get: function(){ return d.get.call(this); },
         set: function(v){
           var s = String(v);
-          if (s.indexOf('file:///') === 0) s = 'https://stickbrawl.local/__pic/' + s.slice(8);
+          if (s.indexOf('file:///') === 0) s = window.__sbPicUrl || ('https://stickbrawl.local/__pic/' + s.slice(8));
           return d.set.call(this, s);
         }
       });

@@ -21,6 +21,7 @@ namespace StickBrawl
         bool pageReady;
         bool pausedNow;
         ToolStripMenuItem brightMenu;
+        string picSentTo;
         readonly Dictionary<string, string> sent = new Dictionary<string, string>();
 
         public Shell()
@@ -101,22 +102,101 @@ namespace StickBrawl
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.IsZoomControlEnabled = false;
             core.SetVirtualHostNameToFolderMapping("stickbrawl.local", WwwDir, CoreWebView2HostResourceAccessKind.Allow);
+            try
+            {
+                Directory.CreateDirectory(PicDir);
+                core.SetVirtualHostNameToFolderMapping("brawlpics.local", PicDir, CoreWebView2HostResourceAccessKind.Allow);
+            }
+            catch (Exception ex) { Program.Log("pics host: " + ex.Message); }
             // The picture background asks for file:///<path>: the page lives on https, where Chromium
             // refuses local files, so these requests are served here.
             core.AddWebResourceRequestedFilter("file:///*", CoreWebView2WebResourceContext.All);
             core.AddWebResourceRequestedFilter("https://stickbrawl.local/__pic/*", CoreWebView2WebResourceContext.All);
             core.WebResourceRequested += OnLocalFileRequest;
-            core.NavigationCompleted += delegate
-            {
-                pageReady = true;
-                sent.Clear();
-                try { core.ExecuteScriptAsync(ClickFx.Js); } catch (Exception ex) { Program.Log("clickfx: " + ex.Message); }
-                ApplyOptions();
-                ApplyPause();
-            };
+            core.NavigationCompleted += OnNavigated;
             core.Navigate("https://stickbrawl.local/index.html?count=" + opt.Fighters + "&mode=" + opt.Mode +
                           "&speed=" + (opt.Speed / 100.0).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture));
             Program.Log("webview ready");
+        }
+
+        async void OnNavigated(object sender, CoreWebView2NavigationCompletedEventArgs args)
+        {
+            pageReady = true;
+            sent.Clear();
+            picSentTo = null;    // a fresh page has no picture URL yet
+            // The picture shim must be in place before the settings reach the page, or the engine
+            // asks for 'file:///' before it is rewritten.
+            try
+            {
+                string r = await view.CoreWebView2.ExecuteScriptAsync(ClickFx.Js);
+                Program.Log("inject: " + r);
+            }
+            catch (Exception ex) { Program.Log("inject ERR: " + ex.Message); }
+            ApplyOptions();
+            ApplyPause();
+            var probe = new Timer();
+            probe.Interval = 2500;
+            probe.Tick += delegate { probe.Stop(); probe.Dispose(); ProbePicture(); };
+            probe.Start();
+        }
+
+        // The chosen picture is copied here and served by a second virtual host: Chromium refuses
+        // file:// under an https page, and the www host would answer for /__pic/ itself.
+        static string PicDir
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StickBrawl", "pics"); }
+        }
+
+        string PicUrlFor(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return "";
+            try
+            {
+                Directory.CreateDirectory(PicDir);
+                string ext = Path.GetExtension(path).ToLowerInvariant();
+                if (ext.Length < 2 || ext.Length > 6) ext = ".png";
+                string name = "bg" + ext;
+                foreach (string old in Directory.GetFiles(PicDir, "bg.*"))
+                {
+                    if (Path.GetFileName(old) != name) { try { File.Delete(old); } catch { } }
+                }
+                string dest = Path.Combine(PicDir, name);
+                File.Copy(path, dest, true);
+                return "https://brawlpics.local/" + name;
+            }
+            catch (Exception ex)
+            {
+                Program.Log("pic copy: " + ex.Message);
+                return "";
+            }
+        }
+
+        // Runs a script and leaves its answer in the log: the only window we have on the page
+        // when something does not work on the user's PC.
+        async void RunScript(string js, string tag)
+        {
+            try
+            {
+                string r = await view.CoreWebView2.ExecuteScriptAsync(js);
+                if (!string.IsNullOrEmpty(r) && r != "null") Program.Log("js " + tag + ": " + (r.Length > 400 ? r.Substring(0, 400) + "..." : r));
+            }
+            catch (Exception ex) { Program.Log("js " + tag + " ERR: " + ex.Message); }
+        }
+
+        void ProbePicture()
+        {
+            string p = opt.Picture ?? "";
+            bool exists = false;
+            try { exists = p.Length > 0 && File.Exists(p); } catch { }
+            Program.Log("picture: theme=" + opt.Bg + " file=" + p + " exists=" + exists + " bright=" + opt.PictureBright +
+                        " value=" + PicturePath());
+            RunScript(@"(async function(){try{
+                var B = await import('/background.js');
+                var p = B.bg.picture;
+                return JSON.stringify({ shim: !!window.__sbPicShim, pic: !!p, src: p ? p.src : null,
+                  complete: p ? p.complete : null, nw: p ? p.naturalWidth : null,
+                  shown: B.shownTheme(), err: window.__sbPicErr || null });
+              }catch(e){ return 'probe err ' + e; }})()", "picture");
         }
 
         void LayoutView()
@@ -193,6 +273,13 @@ namespace StickBrawl
             if (!pageReady || view == null || view.CoreWebView2 == null) return;
             try
             {
+                // The page maps file:/// pictures to a URL it can load: refreshed before the
+                // properties, so the engine's image request finds it ready.
+                if (opt.Picture != picSentTo)
+                {
+                    picSentTo = opt.Picture;
+                    view.CoreWebView2.ExecuteScriptAsync("window.__sbPicUrl=" + Q(PicUrlFor(opt.Picture)) + ";'pic'");
+                }
                 var all = new List<KeyValuePair<string, string>>();
                 Put(all, "fightercount", opt.Fighters.ToString());
                 Put(all, "gamemode", Q(opt.Mode));
@@ -248,7 +335,9 @@ namespace StickBrawl
             if (string.IsNullOrEmpty(opt.Picture)) return "";
             string p = opt.Picture.Replace('\\', '/');
             while (p.StartsWith("/")) p = p.Substring(1);
-            return Uri.EscapeUriString(p);
+            string[] parts = p.Split('/');
+            for (int i = 0; i < parts.Length; i++) parts[i] = Uri.EscapeDataString(parts[i]);
+            return string.Join("/", parts);
         }
 
         void OnLocalFileRequest(object sender, CoreWebView2WebResourceRequestedEventArgs e)
@@ -266,6 +355,7 @@ namespace StickBrawl
                 else return;
                 if (path.Length > 3 && path[0] == '/' && path[2] == ':') path = path.Substring(1);   // /C:/... -> C:/...
                 if (!File.Exists(path) && path.Length > 3 && path[0] == '/') path = path.Substring(1);
+                Program.Log("picreq " + uri + " -> " + path + (File.Exists(path) ? " OK" : " MISSING"));
                 if (!File.Exists(path))
                 {
                     e.Response = view.CoreWebView2.Environment.CreateWebResourceResponse(null, 404, "Not Found", "");

@@ -36,9 +36,10 @@ crates and barrels, items, generated sound effects, slow-motion finish and knock
   colours, score, sound, slow-motion finish, knockout replay, reduced flashing, always on top,
   reset size, quit.
 - **Picture background**: *Background → Picture* plus **Choose a picture…** (PNG/JPG/GIF/BMP/WEBP —
-  any image on the PC; the page runs on `https://stickbrawl.local`, so the wrapper rewrites the
-  engine's `file:///` request to `https://stickbrawl.local/__pic/<path>` and serves the file
-  through WebView2's `WebResourceRequested`) and **Picture brightness** (25/50/75/100%). The engine keeps the
+  any image on the PC) and **Picture brightness** (25/50/75/100%). The chosen file is copied to
+  `%LOCALAPPDATA%\StickBrawl\pics\bg.*`, exposed through a second WebView2 virtual host
+  (`brawlpics.local`), and the engine's `file:///` request is rewritten to that URL — Chromium
+  refuses local files from an `https` page. The engine keeps the
   picture dark under a fixed veil so fighters, lines and crates stay readable; until it loads the
   plain background is drawn. In the Edge fallback the picture is not available.
 - **Hand of God** — the left-click effect, default *Divine shockwave*. All four actions carry
