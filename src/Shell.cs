@@ -98,6 +98,7 @@ namespace StickBrawl
             core.NavigationCompleted += delegate
             {
                 pageReady = true;
+                try { core.ExecuteScriptAsync(ClickFx.Js); } catch (Exception ex) { Program.Log("clickfx: " + ex.Message); }
                 ApplyOptions();
             };
             core.Navigate("https://stickbrawl.local/index.html?count=" + opt.Fighters + "&mode=" + opt.Mode +
@@ -182,7 +183,7 @@ namespace StickBrawl
             sb.Append(B("slowmofinish", opt.Slowmo));
             sb.Append(B("knockoutreplay", opt.Replay));
             sb.Append(B("reducemotion", opt.ReduceMotion));
-            sb.Append(B("clickblast", opt.ClickBlast));
+            sb.Append(B("clickblast", opt.ClickFx == "shock"));
             sb.Append("soundvolume:{value:" + opt.Volume + "}");
             sb.Append("});return 'ok';}catch(e){return 'err '+e;}})()");
             return sb.ToString();
@@ -194,6 +195,7 @@ namespace StickBrawl
             try
             {
                 view.CoreWebView2.ExecuteScriptAsync(BuildJs());
+                view.CoreWebView2.ExecuteScriptAsync(ClickFx.ModeJs(opt.ClickFx));
             }
             catch (Exception ex) { Program.Log("apply: " + ex.Message); }
         }
@@ -205,8 +207,8 @@ namespace StickBrawl
             var m = new MenuStrip();
             m.BackColor = Color.FromArgb(24, 28, 36);
             m.ForeColor = Color.White;
-            m.Renderer = new ToolStripProfessionalRenderer(new DarkColors());
-            ToolStripManager.Renderer = new ToolStripProfessionalRenderer(new DarkColors());
+            m.Renderer = new DarkMenu();
+            ToolStripManager.Renderer = new DarkMenu();
 
             var fighters = new ToolStripMenuItem("Lottatori");
             for (int i = 2; i <= 16; i++)
@@ -237,6 +239,9 @@ namespace StickBrawl
             m.Items.Add(Combo("Meteo", new string[] { "No|off", "Pioggia|rain", "Neve|snow", "Casuale|random" },
                 delegate (string v) { opt.Weather = v; }, delegate { return opt.Weather; }));
 
+            m.Items.Add(Combo("Click", new string[] { "Onda d'urto|shock", "Fulmine|bolt", "Congelamento|freeze", "Nessuno|off" },
+                delegate (string v) { opt.ClickFx = v; }, delegate { return opt.ClickFx; }));
+
             var extra = new ToolStripMenuItem("Extra");
             extra.DropDownItems.Add(Toggle("Piattaforme", delegate { return opt.Platforms; }, delegate (bool v) { opt.Platforms = v; }));
             extra.DropDownItems.Add(Toggle("Piattaforme mobili", delegate { return opt.Moving; }, delegate (bool v) { opt.Moving = v; }));
@@ -252,7 +257,6 @@ namespace StickBrawl
             extra.DropDownItems.Add(Toggle("Finale al rallentatore", delegate { return opt.Slowmo; }, delegate (bool v) { opt.Slowmo = v; }));
             extra.DropDownItems.Add(Toggle("Replay del KO", delegate { return opt.Replay; }, delegate (bool v) { opt.Replay = v; }));
             extra.DropDownItems.Add(Toggle("Riduci lampeggi e scosse", delegate { return opt.ReduceMotion; }, delegate (bool v) { opt.ReduceMotion = v; }));
-            extra.DropDownItems.Add(Toggle("Clic = esplosione", delegate { return opt.ClickBlast; }, delegate (bool v) { opt.ClickBlast = v; }));
             m.Items.Add(extra);
 
             var win = new ToolStripMenuItem("Finestra");
@@ -336,6 +340,7 @@ namespace StickBrawl
                         case "Regole": on = ValueOf(s.Text, "Regole") == opt.Rules; break;
                         case "Sfondo": on = ValueOf(s.Text, "Sfondo") == opt.Bg; break;
                         case "Meteo": on = ValueOf(s.Text, "Meteo") == opt.Weather; break;
+                        case "Click": on = ValueOf(s.Text, "Click") == opt.ClickFx; break;
                     }
                     s.Checked = on;
                 }
@@ -368,6 +373,13 @@ namespace StickBrawl
                 if (label == "Comic") return "comic";
                 if (label == "Giorno/Notte") return "daynight";
                 if (label == "Arena") return "arena";
+            }
+            else if (group == "Click")
+            {
+                if (label == "Onda d'urto") return "shock";
+                if (label == "Fulmine") return "bolt";
+                if (label == "Congelamento") return "freeze";
+                if (label == "Nessuno") return "off";
             }
             else if (group == "Meteo")
             {
@@ -418,6 +430,68 @@ namespace StickBrawl
         }
     }
 
+    // Explicit dark renderer: the colour table alone leaves some parts (the open top-level
+    // entry, the check column) light on Windows, so backgrounds, text, border and tick are
+    // painted here.
+    class DarkMenu : ToolStripProfessionalRenderer
+    {
+        static readonly Color Bar = Color.FromArgb(24, 28, 36);
+        static readonly Color Drop = Color.FromArgb(28, 32, 42);
+        static readonly Color Hot = Color.FromArgb(60, 70, 92);
+        static readonly Color Edge = Color.FromArgb(60, 68, 86);
+
+        public DarkMenu() : base(new DarkColors()) { RoundedEdges = false; }
+
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+        {
+            Color c = (e.ToolStrip is MenuStrip) ? Bar : Drop;
+            using (var b = new SolidBrush(c)) e.Graphics.FillRectangle(b, new Rectangle(0, 0, e.ToolStrip.Width, e.ToolStrip.Height));
+        }
+
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            using (var p = new Pen(Edge)) e.Graphics.DrawRectangle(p, 0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1);
+        }
+
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            bool hot = e.Item.Selected || e.Item.Pressed;
+            Color c = hot ? Hot : (e.Item.Owner is MenuStrip ? Bar : Drop);
+            using (var b = new SolidBrush(c)) e.Graphics.FillRectangle(b, new Rectangle(0, 0, e.Item.Width, e.Item.Height));
+        }
+
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            e.TextColor = Color.White;
+            base.OnRenderItemText(e);
+        }
+
+        protected override void OnRenderImageMargin(ToolStripRenderEventArgs e)
+        {
+            using (var b = new SolidBrush(Drop)) e.Graphics.FillRectangle(b, e.AffectedBounds);
+        }
+
+        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+        {
+            Rectangle r = e.ImageRectangle;
+            using (var b = new SolidBrush(Color.FromArgb(70, 84, 112))) e.Graphics.FillRectangle(b, r);
+            using (var p = new Pen(Color.White, 2f))
+            {
+                Point[] pts = new Point[] {
+                    new Point(r.Left + r.Width / 5, r.Top + r.Height / 2),
+                    new Point(r.Left + r.Width * 45 / 100, r.Bottom - r.Height / 4),
+                    new Point(r.Right - r.Width / 6, r.Top + r.Height / 4)
+                };
+                e.Graphics.DrawLines(p, pts);
+            }
+        }
+
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            using (var p = new Pen(Edge)) e.Graphics.DrawLine(p, 4, e.Item.Height / 2, e.Item.Width - 4, e.Item.Height / 2);
+        }
+    }
+
     // Dark colours for the menu strip (the default renderer is light grey).
     class DarkColors : ProfessionalColorTable
     {
@@ -430,6 +504,20 @@ namespace StickBrawl
         public override Color ImageMarginGradientMiddle { get { return Color.FromArgb(28, 32, 42); } }
         public override Color ImageMarginGradientEnd { get { return Color.FromArgb(28, 32, 42); } }
         public override Color MenuBorder { get { return Color.FromArgb(60, 68, 86); } }
+        // The open/active top-level entry: without these it keeps the light system gradient
+        // and the white text disappears on it.
+        public override Color MenuItemPressedGradientBegin { get { return Color.FromArgb(60, 70, 92); } }
+        public override Color MenuItemPressedGradientEnd { get { return Color.FromArgb(60, 70, 92); } }
+        public override Color MenuItemPressedGradientMiddle { get { return Color.FromArgb(60, 70, 92); } }
+        public override Color MenuItemSelectedGradientBegin { get { return Color.FromArgb(60, 70, 92); } }
+        public override Color MenuItemSelectedGradientEnd { get { return Color.FromArgb(60, 70, 92); } }
+        public override Color CheckBackground { get { return Color.FromArgb(40, 46, 60); } }
+        public override Color CheckSelectedBackground { get { return Color.FromArgb(70, 84, 112); } }
+        public override Color CheckPressedBackground { get { return Color.FromArgb(70, 84, 112); } }
+        public override Color SeparatorDark { get { return Color.FromArgb(60, 68, 86); } }
+        public override Color SeparatorLight { get { return Color.FromArgb(60, 68, 86); } }
+        public override Color RaftingContainerGradientBegin { get { return Color.FromArgb(24, 28, 36); } }
+        public override Color RaftingContainerGradientEnd { get { return Color.FromArgb(24, 28, 36); } }
     }
 
     static class ScreenExt

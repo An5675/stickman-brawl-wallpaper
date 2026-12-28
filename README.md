@@ -27,8 +27,13 @@ crates and barrels, items, generated sound effects, slow-motion finish and knock
 - A menu bar drives the page's own settings (the same properties Wallpaper Engine sends
   through `applyUserProperties`): fighters, game mode, round rules, speed, figure size,
   background, weather, platforms, moving platforms, crates, items, special styles, health bars,
-  colours, score, sound, slow-motion finish, knockout replay, reduced flashing, click blast,
-  always on top, reset size, quit.
+  colours, score, sound, slow-motion finish, knockout replay, reduced flashing, **click effect**
+  (shockwave, lightning, freeze, none), always on top, reset size, quit.
+- **Left click effect** (default: shockwave). The shockwave is the engine's own click blast; the
+  lightning and the freeze are injected by the wrapper (`src/ClickFx.cs`) through the engine's
+  modules (`world.js`, `fx.js`, `moves.js`, `sound.js`) without touching `www/`: lightning drops a
+  bolt on the click point and hits whoever is near it, freeze encases nearby fighters in ice for
+  a couple of seconds.
 - If WebView2 is missing, the same page is opened by **Microsoft Edge** in app mode (`--app`)
   with a tiny local static server on `127.0.0.1` (`src/WebServer.cs`).
 - Settings are stored in `%APPDATA%\StickBrawl\settings.txt`; a startup line is logged to
@@ -57,7 +62,7 @@ current folder and runs `compila.bat`. If GitHub is unreachable it falls back to
 ## Layout
 | Path | What |
 |---|---|
-| `src/` | `Program.cs` (entry, single instance), `Shell.cs` (window, WebView2, menu, tray), `Options.cs` (settings), `WebServer.cs` (fallback server), `BuildStamp.cs` (written by `compila.bat`), `app.ico` |
+| `src/` | `Program.cs` (entry, single instance), `Shell.cs` (window, WebView2, menu, tray, dark menu renderer), `Options.cs` (settings), `ClickFx.cs` (injected click effects), `WebServer.cs` (fallback server), `BuildStamp.cs` (written by `compila.bat`), `app.ico` |
 | `lib/` | WebView2 SDK: `Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.WinForms.dll`, `WebView2Loader.dll` (x64) |
 | `www/` | the Stickman Brawl engine (HTML/JavaScript, MIT, by Edward Lee), unmodified |
 | `compila.bat`, `updater.bat`, `build.ps1` | build and update scripts |
