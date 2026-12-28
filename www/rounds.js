@@ -126,6 +126,54 @@ function dealStyles() {
 }
 
 // ---------- Rounds ----------
+// Shuffles list in place and returns it, from the round's own random sequence, so a seed gives the same
+// order. Fisher-Yates: a sort with a random comparator is biased toward the starting order (issue #311)
+function shuffle(list) {
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = Math.floor(rand(0, i + 1));
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  return list;
+}
+// Place i of n, from left to right, evenly spread
+const placeX = (i, n) => 40 + (worldW - 80) * (i + 0.5) / n;
+// Puts the fighters in their teams and places for the round. They go to the teams in turn, those of
+// one main style one after another, so each team gets as even a share of every style as the numbers
+// allow (issue #997). Where nobody has a main style, they go in the order of their numbers. Styles dealt
+// again in mid-round, by a settings change, move nobody: the teams are even again from the next round
+function dealTeams(teams) {
+  // The teams that play: with fewer fighters than teams, the first ones have one fighter each. Where
+  // the fighters do not divide, the first in turn are the larger ones: each round starts with the next
+  // team, so that no team is larger more often (issue #996)
+  const n = fighters.length, sides = Math.min(teams, n), first = n % sides ? (roundNo - 1) % sides : 0;
+  // Of three or four teams the larger ones have the ends of the row below, the best places, so who is
+  // in them is drawn anew each round (issue #998)
+  const row = fighters.slice();
+  if (teams > 2 && n % sides) shuffle(row);
+  const styleAt = f => row.findIndex(o => o.main === f.main);
+  const order = row.slice().sort((a, b) => styleAt(a) - styleAt(b));
+  for (const [i, f] of order.entries()) f.team = (i + first) % sides;
+  if (teams === 2) {
+    // Red and blue pair off one-on-one across the whole screen instead of crowding the middle. With
+    // Blue first the round is the mirror image, so the one left over stands on its team's side
+    const per = Math.ceil(n / 2);
+    for (const [i, f] of order.entries()) {
+      const pair = Math.floor(i / 2);
+      f.x = placeX(first ? per - 1 - pair : pair, per) + (f.team ? 30 : -30);
+      f.facing = f.team ? -1 : 1;
+    }
+    return;
+  }
+  // Three or four teams take turns, evenly spread, so the neighbors on both sides are enemies (issue
+  // #742). Even teams start the row with any of them, uneven ones with a larger one, which has a
+  // fighter more to place; each place goes to anyone of its team (issue #998)
+  const start = n % sides ? first : Math.floor(rand(0, sides)), waiting = shuffle(fighters.slice());
+  for (let i = 0; i < n; i++) {
+    const [f] = waiting.splice(waiting.findIndex(o => o.team === (i + start) % sides), 1);
+    f.x = placeX(i, n);
+    f.facing = i % 2 ? -1 : 1;
+  }
+}
 // decided: the round before ended with a winner or a draw and its banner ran out. Any other
 // new round (a time-out, a reset from the settings panel, the first) restores everyone.
 function newRound(decided = false) {
@@ -141,33 +189,22 @@ function newRound(decided = false) {
   replayClear();
   const n = clamp(Math.round(cfg.count), 2, 16);
   scoreRound(n);
-  const teams = teamCount(), per = Math.ceil(n / 2);
-  // The teams that play: with fewer fighters than teams, the first ones have one fighter each. The
-  // fighters go to them in turn, so where they do not divide, the first in turn are the larger ones:
-  // each round starts with the next team, so that no team is larger more often (issue #996)
-  const sides = Math.min(teams, n), first = n % sides ? (roundNo - 1) % sides : 0;
+  // In free-for-all the places are drawn anew each round: one at the edge has an enemy on one side
+  // only, and wins more (issue #998). dealTeams places the teams, and not moved a little at random as
+  // here: in a narrow world that could put two teammates side by side
+  const teams = teamCount(), places = [...Array(n).keys()];
+  if (!teams) shuffle(places);
   for (let i = 0; i < n; i++) {
-    const team = teams ? (i + first) % sides : 0;
-    let x;
-    if (teams === 2) {
-      // Red and blue pair off one-on-one across the whole screen instead of crowding the middle. With
-      // Blue first the round is the mirror image, so the one left over stands on its team's side
-      const pair = Math.floor(i / 2), k = first ? per - 1 - pair : pair;
-      x = 40 + (worldW - 80) * (k + 0.5) / per + (team ? 30 : -30);
-    } else if (teams) {
-      // Three or four teams take turns, evenly spread, so the neighbors on both sides are enemies (issue
-      // #742). Not moved at random: in a narrow world that could put two teammates side by side
-      x = 40 + (worldW - 80) * (i + 0.5) / n;
-    } else {
-      x = 40 + (worldW - 80) * (i + 0.5) / n + rand(-10, 10);
-    }
+    const x = placeX(places[i], n) + (teams ? 0 : rand(-10, 10));
     // Hues evenly spread, starting where the three lightness levels (tint in render.js) keep
     // every pair of 2 to 16 fighters apart (issue #727)
-    const f = new Fighter(i, x, rand(0, DEPTH), team, (i * 360 / n + 30) % 360);
-    f.facing = teams === 2 ? (team ? -1 : 1) : teams ? (i % 2 ? -1 : 1) : x < worldW / 2 ? 1 : -1;
+    const z = rand(0, DEPTH), hue = (i * 360 / n + 30) % 360;
+    const f = new Fighter(i, x, z, 0, hue);   // In no team yet: dealTeams puts it in one
+    f.facing = x < worldW / 2 ? 1 : -1;
     fighters.push(f);
   }
   dealStyles();
+  if (teams) dealTeams(teams);
   applyRoundRules(prev, decided);
   pickDrifts();    // Which ledges drift this round (#625)
   layoutProps();   // Broken props come back (#625)
@@ -270,13 +307,7 @@ function applyRoundRules(prev, decided) {
     b.maxHp = b.hp = (BOSS_HP + BOSS_HP_MORE * crowd) * wear; b.might = 1 + BOSS_MIGHT_MORE * crowd * wear;
     for (const f of fighters) f.team = f === b ? 0 : 1;
   } else if (cfg.rules === 'ladder') {
-    // Fisher-Yates: a sort with a random comparator is biased toward the starting order (issue #311)
-    const order = fighters.slice();
-    for (let i = order.length - 1; i > 0; i--) {
-      const j = Math.floor(rand(0, i + 1));
-      [order[i], order[j]] = [order[j], order[i]];
-    }
-    const [a, b] = order;
+    const order = shuffle(fighters.slice()), [a, b] = order;
     a.x = worldW * 0.4; b.x = worldW * 0.6; a.facing = 1; b.facing = -1;
     // The rest wait at the sides, alternating left and right, facing the middle
     const rest = order.slice(2);
@@ -308,12 +339,7 @@ function applyRoundRules(prev, decided) {
 // winner of match k moves on to match k >> 1 of the next round.
 function tourneyNew(n) {
   const size = 2 ** Math.ceil(Math.log2(n)), half = size / 2;
-  // Fisher-Yates, from the round's own random sequence, so a seed draws the same bracket
-  const order = [...Array(n).keys()];
-  for (let i = n - 1; i > 0; i--) {
-    const j = Math.floor(rand(0, i + 1));
-    [order[i], order[j]] = [order[j], order[i]];
-  }
+  const order = shuffle([...Array(n).keys()]);   // From the round's own numbers, so a seed draws the same bracket
   // The byes go to the first-round matches in bit-reversed order (0, half / 2, half / 4, ...)
   const bits = Math.log2(half), rev = k => { let r = 0; for (let b = 0; b < bits; b++) r |= ((k >> b) & 1) << (bits - 1 - b); return r; };
   const bye = new Set([...Array(half).keys()].map(rev).slice(0, size - n));
@@ -457,35 +483,35 @@ function ladderStepIn() {
 // Drawn at the king's alpha, so it fades with the body in a teleport or smoke escape. It sits
 // on top of the head as the head is turned, along the neck, so an upside-down king (launched
 // or thrown) wears it below the head rather than over the neck (issue #250)
-function drawCrown(J, alpha) {
+function drawCrown(J, alpha, g) {
   const h = J.head, dx = h.x - J.sh.x, dy = h.y - J.sh.y, d = Math.hypot(dx, dy) || 1;
   const ux = dx / d, uy = dy / d;   // From the neck up through the head
   const x = h.x + ux * (L.head + 1), y = h.y + uy * (L.head + 1);
-  ctx.globalAlpha = alpha; ctx.fillStyle = '#ffd43b'; ctx.lineWidth = 1;
-  ctx.strokeStyle = ink('#b8860b');   // The outline shows the gold on any plain background (#852)
-  ctx.beginPath();
+  g.globalAlpha = alpha; g.fillStyle = '#ffd43b'; g.lineWidth = 1;
+  g.strokeStyle = ink('#b8860b');   // The outline shows the gold on any plain background (#852)
+  g.beginPath();
   // a across the head, b up it: on an upright head, along x and against y as before
-  for (const [a, b] of [[-7, 0], [-7, -7], [-3.5, -3], [0, -8], [3.5, -3], [7, -7], [7, 0]]) ctx.lineTo(x - uy * a - ux * b, y + ux * a - uy * b);
-  ctx.closePath(); ctx.fill(); ctx.stroke();
-  ctx.globalAlpha = 1;
+  for (const [a, b] of [[-7, 0], [-7, -7], [-3.5, -3], [0, -8], [3.5, -3], [7, -7], [7, 0]]) g.lineTo(x - uy * a - ux * b, y + ux * a - uy * b);
+  g.closePath(); g.fill(); g.stroke();
+  g.globalAlpha = 1;
 }
 // A boss's horns (issue #936), one curving up from each side of the head; placed and faded as the
 // crown is, and no higher, so the health bar stays clear of them
-function drawHorns(J, alpha) {
+function drawHorns(J, alpha, g) {
   const h = J.head, dx = h.x - J.sh.x, dy = h.y - J.sh.y, d = Math.hypot(dx, dy) || 1;
   const ux = dx / d, uy = dy / d;
   const x = h.x + ux * (L.head + 1), y = h.y + uy * (L.head + 1);
   const at = (a, b) => [x - uy * a - ux * b, y + ux * a - uy * b];
-  ctx.globalAlpha = alpha; ctx.fillStyle = '#ff5a4d'; ctx.lineWidth = 1;
-  ctx.strokeStyle = ink('#8f1d14');
+  g.globalAlpha = alpha; g.fillStyle = '#ff5a4d'; g.lineWidth = 1;
+  g.strokeStyle = ink('#8f1d14');
   for (const s of [-1, 1]) {
-    ctx.beginPath();
-    ctx.moveTo(...at(s * 2.5, 0.5));
-    ctx.quadraticCurveTo(...at(s * 8, -1), ...at(s * 9, -7));
-    ctx.quadraticCurveTo(...at(s * 13, 1), ...at(s * 7, 4.5));
-    ctx.closePath(); ctx.fill(); ctx.stroke();
+    g.beginPath();
+    g.moveTo(...at(s * 2.5, 0.5));
+    g.quadraticCurveTo(...at(s * 8, -1), ...at(s * 9, -7));
+    g.quadraticCurveTo(...at(s * 13, 1), ...at(s * 7, 4.5));
+    g.closePath(); g.fill(); g.stroke();
   }
-  ctx.globalAlpha = 1;
+  g.globalAlpha = 1;
 }
 
 export {
