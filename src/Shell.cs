@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Threading.Tasks;
@@ -98,6 +99,7 @@ namespace StickBrawl
             core.NavigationCompleted += delegate
             {
                 pageReady = true;
+                sent.Clear();
                 try { core.ExecuteScriptAsync(ClickFx.Js); } catch (Exception ex) { Program.Log("clickfx: " + ex.Message); }
                 ApplyOptions();
             };
@@ -151,50 +153,65 @@ namespace StickBrawl
 
         // ---------------------------------------------------------------- settings → page
 
-        static string B(string key, bool v)
+        static string B(bool v) { return v ? "true" : "false"; }
+        static string Q(string s) { return "'" + s + "'"; }
+
+        readonly Dictionary<string, string> sent = new Dictionary<string, string>();
+
+        static void Put(List<KeyValuePair<string, string>> l, string key, string literal)
         {
-            return key + ":{value:" + (v ? "true" : "false") + "},";
+            l.Add(new KeyValuePair<string, string>(key, literal));
         }
 
-        string BuildJs()
-        {
-            var sb = new System.Text.StringBuilder();
-            sb.Append("(function(){try{var L=window.wallpaperPropertyListener;");
-            sb.Append("if(!L||!L.applyUserProperties)return 'no-api';");
-            sb.Append("L.applyUserProperties({");
-            sb.Append("fightercount:{value:" + opt.Fighters + "},");
-            sb.Append("gamemode:{value:'" + opt.Mode + "'},");
-            sb.Append("roundrules:{value:'" + opt.Rules + "'},");
-            sb.Append("gamespeed:{value:" + opt.Speed + "},");
-            sb.Append("figurescale:{value:" + opt.Scale + "},");
-            sb.Append("backgroundtheme:{value:'" + opt.Bg + "'},");
-            sb.Append("weather:{value:'" + opt.Weather + "'},");
-            sb.Append(B("platforms", opt.Platforms));
-            sb.Append(B("props", opt.Props));
-            sb.Append(B("movingplatforms", opt.Moving));
-            sb.Append(B("items", opt.Items));
-            sb.Append(B("stylesuper", opt.Super));
-            sb.Append(B("stylemagic", opt.Magic));
-            sb.Append(B("styleninjutsu", opt.Ninja));
-            sb.Append(B("showhealth", opt.Hp));
-            sb.Append(B("colorful", opt.Colorful));
-            sb.Append(B("showscore", opt.Score));
-            sb.Append(B("soundeffects", opt.Sound));
-            sb.Append(B("slowmofinish", opt.Slowmo));
-            sb.Append(B("knockoutreplay", opt.Replay));
-            sb.Append(B("reducemotion", opt.ReduceMotion));
-            sb.Append(B("clickblast", opt.ClickFx == "shock"));
-            sb.Append("soundvolume:{value:" + opt.Volume + "}");
-            sb.Append("});return 'ok';}catch(e){return 'err '+e;}})()");
-            return sb.ToString();
-        }
-
+        // Only the properties whose value really changed are sent to the page. The engine starts
+        // a new round whenever fightercount, gamemode, roundrules or figurescale arrive: sending
+        // the whole set again on every menu click restarted the fight even for weather or click.
         void ApplyOptions()
         {
             if (!pageReady || view == null || view.CoreWebView2 == null) return;
             try
             {
-                view.CoreWebView2.ExecuteScriptAsync(BuildJs());
+                var all = new List<KeyValuePair<string, string>>();
+                Put(all, "fightercount", opt.Fighters.ToString());
+                Put(all, "gamemode", Q(opt.Mode));
+                Put(all, "roundrules", Q(opt.Rules));
+                Put(all, "gamespeed", opt.Speed.ToString());
+                Put(all, "figurescale", opt.Scale.ToString());
+                Put(all, "backgroundtheme", Q(opt.Bg));
+                Put(all, "weather", Q(opt.Weather));
+                Put(all, "platforms", B(opt.Platforms));
+                Put(all, "movingplatforms", B(opt.Moving));
+                Put(all, "props", B(opt.Props));
+                Put(all, "items", B(opt.Items));
+                Put(all, "stylesuper", B(opt.Super));
+                Put(all, "stylemagic", B(opt.Magic));
+                Put(all, "styleninjutsu", B(opt.Ninja));
+                Put(all, "showhealth", B(opt.Hp));
+                Put(all, "colorful", B(opt.Colorful));
+                Put(all, "showscore", B(opt.Score));
+                Put(all, "soundeffects", B(opt.Sound));
+                Put(all, "slowmofinish", B(opt.Slowmo));
+                Put(all, "knockoutreplay", B(opt.Replay));
+                Put(all, "reducemotion", B(opt.ReduceMotion));
+                Put(all, "clickblast", B(opt.ClickFx == "shock"));
+                Put(all, "soundvolume", opt.Volume.ToString());
+
+                var sb = new System.Text.StringBuilder();
+                sb.Append("(function(){try{var L=window.wallpaperPropertyListener;if(!L||!L.applyUserProperties)return 'no-api';var p={");
+                var changed = new List<KeyValuePair<string, string>>();
+                for (int i = 0; i < all.Count; i++)
+                {
+                    string k = all[i].Key, v = all[i].Value, old;
+                    if (sent.TryGetValue(k, out old) && old == v) continue;
+                    sb.Append(k + ":{value:" + v + "},");
+                    changed.Add(all[i]);
+                }
+                if (changed.Count > 0)
+                {
+                    sb.Append("};L.applyUserProperties(p);return 'ok';}catch(e){return 'err '+e;}})()");
+                    view.CoreWebView2.ExecuteScriptAsync(sb.ToString());
+                    for (int i = 0; i < changed.Count; i++) sent[changed[i].Key] = changed[i].Value;
+                }
                 view.CoreWebView2.ExecuteScriptAsync(ClickFx.ModeJs(opt.ClickFx));
             }
             catch (Exception ex) { Program.Log("apply: " + ex.Message); }
