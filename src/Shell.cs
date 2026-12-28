@@ -356,7 +356,7 @@ namespace StickBrawl
             m.Items.Add(Combo("weather", new string[] { "w.off|off", "w.rain|rain", "w.snow|snow", "w.random|random" },
                 delegate (string v) { opt.Weather = v; }));
 
-            m.Items.Add(Combo("hand", new string[] { "h.shock|shock", "h.bolt|bolt", "h.freeze|freeze", "h.drag|drag", "h.off|off" },
+            m.Items.Add(Combo("hand", new string[] { "h.shock|shock", "h.bolt|bolt", "h.freeze|freeze", "h.life|life", "h.drag|drag", "h.off|off" },
                 delegate (string v) { opt.ClickFx = v; }));
 
             var extra = new ToolStripMenuItem(Loc.T("extras"));

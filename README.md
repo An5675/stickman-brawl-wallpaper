@@ -42,11 +42,13 @@ crates and barrels, items, generated sound effects, slow-motion finish and knock
   picture dark under a fixed veil so fighters, lines and crates stay readable; until it loads the
   plain background is drawn. In the Edge fallback the picture is not available.
 - **Hand of God** — the left-click effect, default *Divine shockwave*. All four actions carry
-  "divine" in their names (Divine shockwave / lightning / freeze / drag, then None).
+  "divine" in their names (Divine shockwave / lightning / freeze / life / drag, then None).
   - *Divine shockwave*: the engine's own click blast (impact ring, crack, launch).
   - *Divine lightning*: a bolt drops on the click point and hits whoever is near it (9 damage and
     a launch), with flash, sparks, thunder sound and screen shake.
   - *Divine freeze*: an ice ring that encases nearby fighters in ice for 2.2 s.
+  - *Divine life*: a green ring that heals every fighter near the click point by 3.5% of their
+    health (never past the full bar).
   - *Divine drag*: press on a fighter to lift it, carry it with the pointer, release to drop it —
     a quick flick throws it. While held it cannot act or fall (`wait` state, pinned each frame).
   The last three are injected by the wrapper (`src/ClickFx.cs`) through the engine's modules

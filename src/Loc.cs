@@ -56,6 +56,7 @@ namespace StickBrawl
             new string[] { "h.bolt", "Divine lightning", "Fulmine divino", "Rayo divino", "神圣闪电", "神の雷", "신의 번개" },
             new string[] { "h.freeze", "Divine freeze", "Congelamento divino", "Congelación divina", "神圣冰冻", "神の凍結", "신의 빙결" },
             new string[] { "h.drag", "Divine drag", "Trascinamento divino", "Arrastre divino", "神圣拖拽", "神の引きずり", "신의 끌기" },
+            new string[] { "h.life", "Divine life", "Vita divina", "Vida divina", "神圣生命", "神の命", "신의 생명" },
             new string[] { "h.off", "None", "Nessuno", "Ninguno", "无", "なし", "없음" },
 
             new string[] { "x.platforms", "Platforms", "Piattaforme", "Plataformas", "平台", "足場", "발판" },

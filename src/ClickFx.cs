@@ -36,7 +36,7 @@ namespace StickBrawl
       var A = await import('/sound.js');
       window.__sbClickFx = function(e){
         var mode = window.__sbClick ? window.__sbClick.mode : 'shock';
-        if (mode !== 'bolt' && mode !== 'freeze') return;
+        if (mode !== 'bolt' && mode !== 'freeze' && mode !== 'life') return;
         if (e.button > 0) return;
         var now = (e.timeStamp || performance.now()) / 1000;
         if (now - window.__sbClick.at < 0.35) return;
@@ -53,6 +53,11 @@ namespace StickBrawl
           X.spawnSparks(wx, wy, M.ELEMENT.bolt, 14, true, 1.5);
           A.sfx('zap', wx, 1.2);
           W.setShake(Math.max(W.shake, 8));
+        } else if (mode === 'life') {
+          R = 130; RY = 160;
+          X.addFx({ type: 'ring', x: wx, y: wy, r0: 6, r1: 64, dur: 0.45, w: 2.5, col: '#8dff9e' });
+          X.spawnSparks(wx, wy, '#8dff9e', 18, true, 1.2);
+          A.sfx('shield', wx, 0.7);
         } else {
           R = 135; RY = 175;
           X.addFx({ type: 'ring', x: wx, y: wy, r0: 6, r1: 70, dur: 0.32, w: 2.5, col: M.ELEMENT.ice });
@@ -62,11 +67,19 @@ namespace StickBrawl
         var fighters = W.fighters;
         for (var i = 0; i < fighters.length; i++) {
           var f = fighters[i];
-          if (!f.alive || f.invis || !f.hittable) continue;
+          if (!f.alive || f.invis) continue;
           if (f.state === 'wait' || f.state === 'thrown') continue;
+          if (mode !== 'life' && !f.hittable) continue;
           var c = f.bodyPoint();
           var dx = c.x - wx, dy = c.y - wy;
           if (Math.abs(dx) > R || Math.abs(dy) > RY) continue;
+          if (mode === 'life') {
+            // 3.5% of the fighter's own health, up to the full bar
+            var before = f.hp;
+            f.hp = Math.min(f.maxHp, f.hp + f.maxHp * 0.035);
+            if (f.hp > before) X.spawnSparks(c.x, c.y, '#8dff9e', 8, false, 1.0);
+            continue;
+          }
           var att = { facing: dx >= 0 ? 1 : -1, might: 1, state: 'idle', owner: null };
           if (mode === 'bolt') {
             f.takeHit(att, { id: 'clickbolt', dmg: 9, push: 34 }, 'body', c,
