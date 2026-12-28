@@ -5,7 +5,7 @@ Set-Location $root
 $csc = Join-Path "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319" 'csc.exe'
 if (-not (Test-Path $csc)) { throw "csc.exe non trovato: $csc" }
 $out = Join-Path $root 'StickBrawl.exe'
-$a = @('/nologo','/target:winexe','/platform:x64','/optimize+','/unsafe',
+$a = @('/nologo','/codepage:65001','/target:winexe','/platform:x64','/optimize+','/unsafe',
        '/win32icon:' + (Join-Path $root 'src\app.ico'),
        '/out:' + $out,
        '/r:' + (Join-Path $root 'lib\Microsoft.Web.WebView2.Core.dll'),

@@ -24,12 +24,17 @@ crates and barrels, items, generated sound effects, slow-motion finish and knock
 
 ## The wrapper
 - `StickBrawl.exe` — one window: resizable, draggable, remembers position and size, tray icon.
+- **Languages**: English (default on first start), Italiano, Español, 中文, 日本語, 한국어 —
+  menu *Language*; every label, the tray menu and the error boxes follow the choice.
+- **Pause**: a checkable *Pause* entry holds the fight (it calls the page's own `setPaused`, the
+  same hook Wallpaper Engine uses); untick it to resume where it left off.
+- **Hand of God**: the left-click effect (shockwave, lightning, freeze, none).
 - A menu bar drives the page's own settings (the same properties Wallpaper Engine sends
   through `applyUserProperties`): fighters, game mode, round rules, speed, figure size,
   background, weather, platforms, moving platforms, crates, items, special styles, health bars,
-  colours, score, sound, slow-motion finish, knockout replay, reduced flashing, **click effect**
-  (shockwave, lightning, freeze, none), always on top, reset size, quit.
-- **Left click effect** (default: shockwave). The shockwave is the engine's own click blast; the
+  colours, score, sound, slow-motion finish, knockout replay, reduced flashing, always on top,
+  reset size, quit.
+- **Hand of God** — the left-click effect, default shockwave. The shockwave is the engine's own click blast; the
   lightning and the freeze are injected by the wrapper (`src/ClickFx.cs`) through the engine's
   modules (`world.js`, `fx.js`, `moves.js`, `sound.js`) without touching `www/`: lightning drops a
   bolt on the click point and hits whoever is near it, freeze encases nearby fighters in ice for
@@ -48,10 +53,12 @@ compila.bat          # csc.exe + copy the WebView2 DLLs next to the exe
 ```
 or, from a shell:
 ```cmd
-"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /unsafe /win32icon:src\app.ico /out:StickBrawl.exe /r:lib\Microsoft.Web.WebView2.Core.dll /r:lib\Microsoft.Web.WebView2.WinForms.dll /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll src\*.cs
+"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /unsafe /win32icon:src\app.ico /out:StickBrawl.exe /r:lib\Microsoft.Web.WebView2.Core.dll /r:lib\Microsoft.Web.WebView2.WinForms.dll /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll src\*.cs
 copy /y lib\*.dll .
 ```
-`build.ps1` is the same build as a PowerShell script.
+`build.ps1` is the same build as a PowerShell script. `/codepage:65001` (and the UTF-8 BOM on the
+`src/*.cs` files that contain Chinese/Japanese/Korean) is required so `csc.exe` reads the labels
+correctly.
 
 ## Update
 `updater.bat` downloads the `main` branch zip of this repository
@@ -62,7 +69,7 @@ current folder and runs `compila.bat`. If GitHub is unreachable it falls back to
 ## Layout
 | Path | What |
 |---|---|
-| `src/` | `Program.cs` (entry, single instance), `Shell.cs` (window, WebView2, menu, tray, dark menu renderer), `Options.cs` (settings), `ClickFx.cs` (injected click effects), `WebServer.cs` (fallback server), `BuildStamp.cs` (written by `compila.bat`), `app.ico` |
+| `src/` | `Program.cs` (entry, single instance), `Shell.cs` (window, WebView2, menu, tray, dark menu renderer), `Options.cs` (settings), `Loc.cs` (six-language labels), `ClickFx.cs` (injected click effects), `WebServer.cs` (fallback server), `BuildStamp.cs` (written by `compila.bat`), `app.ico` |
 | `lib/` | WebView2 SDK: `Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.WinForms.dll`, `WebView2Loader.dll` (x64) |
 | `www/` | the Stickman Brawl engine (HTML/JavaScript, MIT, by Edward Lee), unmodified |
 | `compila.bat`, `updater.bat`, `build.ps1` | build and update scripts |

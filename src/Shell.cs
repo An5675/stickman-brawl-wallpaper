@@ -1,8 +1,7 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -20,9 +19,12 @@ namespace StickBrawl
         NotifyIcon tray;
         WebServer server;
         bool pageReady;
+        bool pausedNow;
+        readonly Dictionary<string, string> sent = new Dictionary<string, string>();
 
         public Shell()
         {
+            Loc.Lang = opt.Lang;
             Text = "Stickman Brawl";
             StartPosition = FormStartPosition.Manual;
             MinimumSize = new Size(480, 320);
@@ -102,6 +104,7 @@ namespace StickBrawl
                 sent.Clear();
                 try { core.ExecuteScriptAsync(ClickFx.Js); } catch (Exception ex) { Program.Log("clickfx: " + ex.Message); }
                 ApplyOptions();
+                ApplyPause();
             };
             core.Navigate("https://stickbrawl.local/index.html?count=" + opt.Fighters + "&mode=" + opt.Mode +
                           "&speed=" + (opt.Speed / 100.0).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture));
@@ -155,8 +158,6 @@ namespace StickBrawl
 
         static string B(bool v) { return v ? "true" : "false"; }
         static string Q(string s) { return "'" + s + "'"; }
-
-        readonly Dictionary<string, string> sent = new Dictionary<string, string>();
 
         static void Put(List<KeyValuePair<string, string>> l, string key, string literal)
         {
@@ -217,6 +218,18 @@ namespace StickBrawl
             catch (Exception ex) { Program.Log("apply: " + ex.Message); }
         }
 
+        // The page holds the fight while Wallpaper Engine (here: the Pause menu) says so.
+        void ApplyPause()
+        {
+            if (!pageReady || view == null || view.CoreWebView2 == null) return;
+            try
+            {
+                view.CoreWebView2.ExecuteScriptAsync(
+                    "(function(){try{window.wallpaperPropertyListener.setPaused(" + B(pausedNow) + ");return 'ok';}catch(e){return 'err '+e;}})()");
+            }
+            catch (Exception ex) { Program.Log("pause: " + ex.Message); }
+        }
+
         // ---------------------------------------------------------------- menu
 
         MenuStrip BuildMenu()
@@ -227,88 +240,105 @@ namespace StickBrawl
             m.Renderer = new DarkMenu();
             ToolStripManager.Renderer = new DarkMenu();
 
-            var fighters = new ToolStripMenuItem("Lottatori");
+            var fighters = new ToolStripMenuItem(Loc.T("fighters"));
+            fighters.Tag = "fighters";
             for (int i = 2; i <= 16; i++)
             {
                 int n = i;
                 var it = new ToolStripMenuItem(n.ToString());
-                it.Checked = opt.Fighters == n;
+                it.Tag = n.ToString();
                 it.Click += delegate { opt.Fighters = n; RefreshChecks(); Changed(); };
                 fighters.DropDownItems.Add(it);
             }
             m.Items.Add(fighters);
 
-            m.Items.Add(Combo("Modalità", new string[] { "Tutti contro tutti|ffa", "Squadre 2|teams", "Squadre 3|teams3", "Squadre 4|teams4" },
-                delegate (string v) { opt.Mode = v; }, delegate { return opt.Mode; }));
+            m.Items.Add(Combo("mode", new string[] { "m.ffa|ffa", "m.teams2|teams", "m.teams3|teams3", "m.teams4|teams4" },
+                delegate (string v) { opt.Mode = v; }));
 
-            m.Items.Add(Combo("Regole", new string[] { "Normale|normal", "Re|king", "Boss|boss", "Scala|ladder", "Sopravvivenza|survival", "Torneo|tournament" },
-                delegate (string v) { opt.Rules = v; }, delegate { return opt.Rules; }));
+            m.Items.Add(Combo("rules", new string[] { "r.normal|normal", "r.king|king", "r.boss|boss", "r.ladder|ladder", "r.survival|survival", "r.tournament|tournament" },
+                delegate (string v) { opt.Rules = v; }));
 
-            m.Items.Add(Combo("Velocità", new string[] { "50%|50", "75%|75", "100%|100", "125%|125", "150%|150", "200%|200" },
-                delegate (string v) { opt.Speed = int.Parse(v); }, delegate { return opt.Speed.ToString(); }));
+            m.Items.Add(Combo("speed", new string[] { "=50%|50", "=75%|75", "=100%|100", "=125%|125", "=150%|150", "=200%|200" },
+                delegate (string v) { opt.Speed = int.Parse(v); }));
 
-            m.Items.Add(Combo("Dimensione", new string[] { "75%|75", "100%|100", "125%|125", "150%|150" },
-                delegate (string v) { opt.Scale = int.Parse(v); }, delegate { return opt.Scale.ToString(); }));
+            m.Items.Add(Combo("size", new string[] { "=75%|75", "=100%|100", "=125%|125", "=150%|150" },
+                delegate (string v) { opt.Scale = int.Parse(v); }));
 
-            m.Items.Add(Combo("Sfondo", new string[] { "Semplice|plain", "Dojo|dojo", "Tetto|rooftop", "Comic|comic", "Giorno/Notte|daynight", "Arena|arena" },
-                delegate (string v) { opt.Bg = v; }, delegate { return opt.Bg; }));
+            m.Items.Add(Combo("bg", new string[] { "b.plain|plain", "b.dojo|dojo", "b.rooftop|rooftop", "b.comic|comic", "b.daynight|daynight", "b.arena|arena" },
+                delegate (string v) { opt.Bg = v; }));
 
-            m.Items.Add(Combo("Meteo", new string[] { "No|off", "Pioggia|rain", "Neve|snow", "Casuale|random" },
-                delegate (string v) { opt.Weather = v; }, delegate { return opt.Weather; }));
+            m.Items.Add(Combo("weather", new string[] { "w.off|off", "w.rain|rain", "w.snow|snow", "w.random|random" },
+                delegate (string v) { opt.Weather = v; }));
 
-            m.Items.Add(Combo("Click", new string[] { "Onda d'urto|shock", "Fulmine|bolt", "Congelamento|freeze", "Nessuno|off" },
-                delegate (string v) { opt.ClickFx = v; }, delegate { return opt.ClickFx; }));
+            m.Items.Add(Combo("hand", new string[] { "h.shock|shock", "h.bolt|bolt", "h.freeze|freeze", "h.off|off" },
+                delegate (string v) { opt.ClickFx = v; }));
 
-            var extra = new ToolStripMenuItem("Extra");
-            extra.DropDownItems.Add(Toggle("Piattaforme", delegate { return opt.Platforms; }, delegate (bool v) { opt.Platforms = v; }));
-            extra.DropDownItems.Add(Toggle("Piattaforme mobili", delegate { return opt.Moving; }, delegate (bool v) { opt.Moving = v; }));
-            extra.DropDownItems.Add(Toggle("Casse e barili", delegate { return opt.Props; }, delegate (bool v) { opt.Props = v; }));
-            extra.DropDownItems.Add(Toggle("Oggetti (bastone, boomerang, cuore)", delegate { return opt.Items; }, delegate (bool v) { opt.Items = v; }));
-            extra.DropDownItems.Add(Toggle("Colpi speciali", delegate { return opt.Super; }, delegate (bool v) { opt.Super = v; }));
-            extra.DropDownItems.Add(Toggle("Magia", delegate { return opt.Magic; }, delegate (bool v) { opt.Magic = v; }));
-            extra.DropDownItems.Add(Toggle("Ninjutsu", delegate { return opt.Ninja; }, delegate (bool v) { opt.Ninja = v; }));
-            extra.DropDownItems.Add(Toggle("Barre della vita", delegate { return opt.Hp; }, delegate (bool v) { opt.Hp = v; }));
-            extra.DropDownItems.Add(Toggle("Colore diverso a testa", delegate { return opt.Colorful; }, delegate (bool v) { opt.Colorful = v; }));
-            extra.DropDownItems.Add(Toggle("Punteggio", delegate { return opt.Score; }, delegate (bool v) { opt.Score = v; }));
-            extra.DropDownItems.Add(Toggle("Suoni", delegate { return opt.Sound; }, delegate (bool v) { opt.Sound = v; }));
-            extra.DropDownItems.Add(Toggle("Finale al rallentatore", delegate { return opt.Slowmo; }, delegate (bool v) { opt.Slowmo = v; }));
-            extra.DropDownItems.Add(Toggle("Replay del KO", delegate { return opt.Replay; }, delegate (bool v) { opt.Replay = v; }));
-            extra.DropDownItems.Add(Toggle("Riduci lampeggi e scosse", delegate { return opt.ReduceMotion; }, delegate (bool v) { opt.ReduceMotion = v; }));
+            var extra = new ToolStripMenuItem(Loc.T("extras"));
+            extra.DropDownItems.Add(Toggle("x.platforms", delegate { return opt.Platforms; }, delegate (bool v) { opt.Platforms = v; }));
+            extra.DropDownItems.Add(Toggle("x.moving", delegate { return opt.Moving; }, delegate (bool v) { opt.Moving = v; }));
+            extra.DropDownItems.Add(Toggle("x.props", delegate { return opt.Props; }, delegate (bool v) { opt.Props = v; }));
+            extra.DropDownItems.Add(Toggle("x.items", delegate { return opt.Items; }, delegate (bool v) { opt.Items = v; }));
+            extra.DropDownItems.Add(Toggle("x.super", delegate { return opt.Super; }, delegate (bool v) { opt.Super = v; }));
+            extra.DropDownItems.Add(Toggle("x.magic", delegate { return opt.Magic; }, delegate (bool v) { opt.Magic = v; }));
+            extra.DropDownItems.Add(Toggle("x.ninja", delegate { return opt.Ninja; }, delegate (bool v) { opt.Ninja = v; }));
+            extra.DropDownItems.Add(Toggle("x.hp", delegate { return opt.Hp; }, delegate (bool v) { opt.Hp = v; }));
+            extra.DropDownItems.Add(Toggle("x.colorful", delegate { return opt.Colorful; }, delegate (bool v) { opt.Colorful = v; }));
+            extra.DropDownItems.Add(Toggle("x.score", delegate { return opt.Score; }, delegate (bool v) { opt.Score = v; }));
+            extra.DropDownItems.Add(Toggle("x.sound", delegate { return opt.Sound; }, delegate (bool v) { opt.Sound = v; }));
+            extra.DropDownItems.Add(Toggle("x.slowmo", delegate { return opt.Slowmo; }, delegate (bool v) { opt.Slowmo = v; }));
+            extra.DropDownItems.Add(Toggle("x.replay", delegate { return opt.Replay; }, delegate (bool v) { opt.Replay = v; }));
+            extra.DropDownItems.Add(Toggle("x.reducemotion", delegate { return opt.ReduceMotion; }, delegate (bool v) { opt.ReduceMotion = v; }));
             m.Items.Add(extra);
 
-            var win = new ToolStripMenuItem("Finestra");
-            var reset = new ToolStripMenuItem("Ripristina dimensione");
+            // Pause: holds the fight through the page's own setPaused (as Wallpaper Engine does)
+            var pause = new ToolStripMenuItem(Loc.T("pause"));
+            pause.CheckOnClick = true;
+            pause.Checked = pausedNow;
+            pause.Click += delegate { pausedNow = pause.Checked; ApplyPause(); };
+            m.Items.Add(pause);
+
+            m.Items.Add(Combo("lang", new string[] { "=English|en", "=Italiano|it", "=Español|es", "=中文|zh", "=日本語|ja", "=한국어|ko" },
+                delegate (string v) { opt.Lang = v; Loc.Lang = v; RebuildMenu(); }));
+
+            var win = new ToolStripMenuItem(Loc.T("window"));
+            var reset = new ToolStripMenuItem(Loc.T("n.reset"));
             reset.Click += delegate { Bounds = new Rectangle(120, 120, 1000, 620); };
             win.DropDownItems.Add(reset);
-            var top = new ToolStripMenuItem("Sempre in primo piano");
+            var top = new ToolStripMenuItem(Loc.T("n.top"));
             top.CheckOnClick = true;
             top.Click += delegate { TopMost = top.Checked; };
             win.DropDownItems.Add(top);
-            var quit = new ToolStripMenuItem("Esci");
+            var quit = new ToolStripMenuItem(Loc.T("n.quit"));
             quit.Click += delegate { Close(); };
             win.DropDownItems.Add(quit);
             m.Items.Add(win);
-            foreach (ToolStripItem it in m.Items) PaintItems(it);
+
+            foreach (ToolStripItem it in m.Items) PaintItems(it, m.Font);
             return m;
         }
 
-        // White text on the dark dropdowns, all the way down.
-        static void PaintItems(ToolStripItem root)
+        // White text on the dark dropdowns, all the way down, with the strip font carried over so
+        // the CJK entries keep their own script shapes.
+        static void PaintItems(ToolStripItem root, Font font)
         {
             var t = root as ToolStripMenuItem;
             root.ForeColor = Color.White;
+            root.Font = font;
             if (t == null) return;
-            foreach (ToolStripItem sub in t.DropDownItems) PaintItems(sub);
+            foreach (ToolStripItem sub in t.DropDownItems) PaintItems(sub, font);
         }
 
-        ToolStripMenuItem Combo(string title, string[] opts, Action<string> set, Func<string> get)
+        ToolStripMenuItem Combo(string key, string[] pairs, Action<string> set)
         {
-            var top = new ToolStripMenuItem(title);
-            foreach (string entry in opts)
+            var top = new ToolStripMenuItem(Loc.T(key));
+            top.Tag = key;
+            foreach (string entry in pairs)
             {
                 string[] kv = entry.Split('|');
-                string label = kv[0], value = kv[1];
+                string label = kv[0].StartsWith("=") ? kv[0].Substring(1) : Loc.T(kv[0]);
+                string value = kv[1];
                 var it = new ToolStripMenuItem(label);
+                it.Tag = value;
                 it.Click += delegate
                 {
                     set(value);
@@ -320,9 +350,9 @@ namespace StickBrawl
             return top;
         }
 
-        ToolStripMenuItem Toggle(string label, Func<bool> get, Action<bool> set)
+        ToolStripMenuItem Toggle(string key, Func<bool> get, Action<bool> set)
         {
-            var it = new ToolStripMenuItem(label);
+            var it = new ToolStripMenuItem(Loc.T(key));
             it.CheckOnClick = true;
             it.Checked = get();
             it.Click += delegate
@@ -333,79 +363,57 @@ namespace StickBrawl
             return it;
         }
 
-        // Re-tick every entry from the current options (cheap: the menu is small).
+        // The value the ticked entry must have for a given menu.
+        string CurrentOf(string key)
+        {
+            switch (key)
+            {
+                case "fighters": return opt.Fighters.ToString();
+                case "mode": return opt.Mode;
+                case "rules": return opt.Rules;
+                case "speed": return opt.Speed.ToString();
+                case "size": return opt.Scale.ToString();
+                case "bg": return opt.Bg;
+                case "weather": return opt.Weather;
+                case "hand": return opt.ClickFx;
+                case "lang": return opt.Lang;
+            }
+            return null;
+        }
+
+        // Re-tick every radio entry from the current options (the values live in each Tag).
         void RefreshChecks()
         {
-            foreach (ToolStripItem top in bar.Items)
+            foreach (ToolStripItem top0 in bar.Items)
             {
-                var t = top as ToolStripMenuItem;
-                if (t == null || t.DropDownItems.Count == 0) continue;
-                foreach (ToolStripItem sub in t.DropDownItems)
+                var top = top0 as ToolStripMenuItem;
+                if (top == null || top.DropDownItems.Count == 0) continue;
+                var key = top.Tag as string;
+                string cur = key != null ? CurrentOf(key) : null;
+                if (cur == null) continue;
+                foreach (ToolStripItem sub in top.DropDownItems)
                 {
                     var s = sub as ToolStripMenuItem;
-                    if (s == null) continue;
-                    if (s.CheckOnClick) continue;                       // toggles keep their state
-                    if (s.Text == "Ripristina dimensione" || s.Text == "Sempre in primo piano" || s.Text == "Esci") continue;
-                    // radio lists: tick when the label matches the current value
-                    bool on = false;
-                    switch (t.Text)
-                    {
-                        case "Lottatori": on = s.Text == opt.Fighters.ToString(); break;
-                        case "Velocità": on = s.Text == opt.Speed + "%"; break;
-                        case "Dimensione": on = s.Text == opt.Scale + "%"; break;
-                        case "Modalità": on = ValueOf(s.Text, "Modalità") == opt.Mode; break;
-                        case "Regole": on = ValueOf(s.Text, "Regole") == opt.Rules; break;
-                        case "Sfondo": on = ValueOf(s.Text, "Sfondo") == opt.Bg; break;
-                        case "Meteo": on = ValueOf(s.Text, "Meteo") == opt.Weather; break;
-                        case "Click": on = ValueOf(s.Text, "Click") == opt.ClickFx; break;
-                    }
-                    s.Checked = on;
+                    if (s == null || s.CheckOnClick) continue;          // toggles keep their own state
+                    s.Checked = (s.Tag as string) == cur;
                 }
             }
         }
 
-        static string ValueOf(string label, string group)
+        // The language changed: rebuild the bar with the new labels.
+        void RebuildMenu()
         {
-            if (group == "Modalità")
-            {
-                if (label == "Tutti contro tutti") return "ffa";
-                if (label == "Squadre 2") return "teams";
-                if (label == "Squadre 3") return "teams3";
-                if (label == "Squadre 4") return "teams4";
-            }
-            else if (group == "Regole")
-            {
-                if (label == "Normale") return "normal";
-                if (label == "Re") return "king";
-                if (label == "Boss") return "boss";
-                if (label == "Scala") return "ladder";
-                if (label == "Sopravvivenza") return "survival";
-                if (label == "Torneo") return "tournament";
-            }
-            else if (group == "Sfondo")
-            {
-                if (label == "Semplice") return "plain";
-                if (label == "Dojo") return "dojo";
-                if (label == "Tetto") return "rooftop";
-                if (label == "Comic") return "comic";
-                if (label == "Giorno/Notte") return "daynight";
-                if (label == "Arena") return "arena";
-            }
-            else if (group == "Click")
-            {
-                if (label == "Onda d'urto") return "shock";
-                if (label == "Fulmine") return "bolt";
-                if (label == "Congelamento") return "freeze";
-                if (label == "Nessuno") return "off";
-            }
-            else if (group == "Meteo")
-            {
-                if (label == "No") return "off";
-                if (label == "Pioggia") return "rain";
-                if (label == "Neve") return "snow";
-                if (label == "Casuale") return "random";
-            }
-            return "";
+            SuspendLayout();
+            Controls.Remove(bar);
+            bar.Dispose();
+            bar = BuildMenu();
+            RefreshChecks();
+            Controls.Add(bar);
+            MainMenuStrip = bar;
+            bar.BringToFront();
+            ResumeLayout();
+            BuildTray();
+            Changed();
         }
 
         void Changed()
@@ -418,13 +426,14 @@ namespace StickBrawl
         {
             try
             {
+                if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
                 tray = new NotifyIcon();
                 tray.Icon = Icon;
                 tray.Text = "Stickman Brawl";
                 tray.Visible = true;
                 var cm = new ContextMenuStrip();
-                cm.Items.Add("Mostra", null, delegate { Show(); WindowState = FormWindowState.Normal; Activate(); });
-                cm.Items.Add("Esci", null, delegate { Close(); });
+                cm.Items.Add(Loc.T("tray.show"), null, delegate { Show(); WindowState = FormWindowState.Normal; Activate(); });
+                cm.Items.Add(Loc.T("n.quit"), null, delegate { Close(); });
                 tray.ContextMenuStrip = cm;
                 tray.DoubleClick += delegate { Show(); WindowState = FormWindowState.Normal; Activate(); };
             }

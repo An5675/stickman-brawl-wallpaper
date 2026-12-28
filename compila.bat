@@ -16,7 +16,7 @@ if not exist "%CSC%" goto nocsc
 >>"src\BuildStamp.cs" echo     }
 >>"src\BuildStamp.cs" echo }
 echo Compilo con "%CSC%" ...
-"%CSC%" /nologo /target:winexe /platform:x64 /optimize+ /unsafe /win32icon:src\app.ico /out:StickBrawl.exe /r:lib\Microsoft.Web.WebView2.Core.dll /r:lib\Microsoft.Web.WebView2.WinForms.dll /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll src\*.cs
+"%CSC%" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /unsafe /win32icon:src\app.ico /out:StickBrawl.exe /r:lib\Microsoft.Web.WebView2.Core.dll /r:lib\Microsoft.Web.WebView2.WinForms.dll /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll src\*.cs
 if errorlevel 1 goto fail
 copy /y lib\*.dll . >nul
 echo.

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -31,6 +31,7 @@ namespace StickBrawl
         public bool Replay = false;
         public bool ReduceMotion = true;
         public string ClickFx = "shock";   // shock | bolt | freeze | off
+        public string Lang = "en";          // en | it | es | zh | ja | ko (English at first start)
         public int Volume = 50;
 
         // Window rectangle, saved as "left,top,width,height"; empty = use the default.
@@ -85,6 +86,7 @@ namespace StickBrawl
                         case "reducemotion": o.ReduceMotion = v == "1"; break;
                         case "clickblast": if (v == "1") o.ClickFx = "shock"; break;   // vecchie impostazioni
                         case "clickfx": o.ClickFx = v; break;
+                        case "lang": o.Lang = v; break;
                         case "volume": if (int.TryParse(v, out n)) o.Volume = Clamp(n, 0, 100); break;
                         case "bounds": o.Bounds = v; break;
                     }
@@ -121,6 +123,7 @@ namespace StickBrawl
                 sb.AppendLine("replay=" + (Replay ? "1" : "0"));
                 sb.AppendLine("reducemotion=" + (ReduceMotion ? "1" : "0"));
                 sb.AppendLine("clickfx=" + ClickFx);
+                sb.AppendLine("lang=" + Lang);
                 sb.AppendLine("volume=" + Volume);
                 sb.AppendLine("bounds=" + Bounds);
                 File.WriteAllText(FilePath, sb.ToString());
