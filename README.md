@@ -34,11 +34,16 @@ crates and barrels, items, generated sound effects, slow-motion finish and knock
   background, weather, platforms, moving platforms, crates, items, special styles, health bars,
   colours, score, sound, slow-motion finish, knockout replay, reduced flashing, always on top,
   reset size, quit.
-- **Hand of God** — the left-click effect, default shockwave. The shockwave is the engine's own click blast; the
-  lightning and the freeze are injected by the wrapper (`src/ClickFx.cs`) through the engine's
-  modules (`world.js`, `fx.js`, `moves.js`, `sound.js`) without touching `www/`: lightning drops a
-  bolt on the click point and hits whoever is near it, freeze encases nearby fighters in ice for
-  a couple of seconds.
+- **Hand of God** — the left-click effect, default *Divine shockwave*. All four actions carry
+  "divine" in their names (Divine shockwave / lightning / freeze / drag, then None).
+  - *Divine shockwave*: the engine's own click blast (impact ring, crack, launch).
+  - *Divine lightning*: a bolt drops on the click point and hits whoever is near it (9 damage and
+    a launch), with flash, sparks, thunder sound and screen shake.
+  - *Divine freeze*: an ice ring that encases nearby fighters in ice for 2.2 s.
+  - *Divine drag*: press on a fighter to lift it, carry it with the pointer, release to drop it —
+    a quick flick throws it. While held it cannot act or fall (`wait` state, pinned each frame).
+  The last three are injected by the wrapper (`src/ClickFx.cs`) through the engine's modules
+  (`world.js`, `fx.js`, `moves.js`, `sound.js`) without touching `www/`.
 - If WebView2 is missing, the same page is opened by **Microsoft Edge** in app mode (`--app`)
   with a tiny local static server on `127.0.0.1` (`src/WebServer.cs`).
 - Settings are stored in `%APPDATA%\StickBrawl\settings.txt`; a startup line is logged to
