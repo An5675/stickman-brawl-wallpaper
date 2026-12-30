@@ -28,13 +28,15 @@ crates and barrels, items, generated sound effects, slow-motion finish and knock
   menu *Language*; every label, the tray menu and the error boxes follow the choice.
 - **Pause**: a checkable *Pause* entry holds the fight (it calls the page's own `setPaused`, the
   same hook Wallpaper Engine uses); untick it to resume where it left off.
-- **Hand of God**: the left-click effect (shockwave, lightning, freeze, none).
+- **Hand of God**: the left-click effect (shockwave, lightning, freeze, life, drag, none).
 - A menu bar drives the page's own settings (the same properties Wallpaper Engine sends
-  through `applyUserProperties`): fighters, game mode, round rules, speed, figure size,
-  background (incl. your own picture), weather, platforms, moving platforms, crates, items,
-  special styles, health bars,
-  colours, score, sound, slow-motion finish, knockout replay, reduced flashing, always on top,
-  reset size, quit.
+  through `applyUserProperties`): fighters, game mode, round rules (normal, king, boss, ladder,
+  survival, tournament, **random**), speed, figure size, background (plain, dojo, rooftop, comic,
+  day/night, arena, **your own picture**, **random every 3 rounds**), weather, platforms, moving
+  platforms, crates, items (staff, boomerang, heart, **bomb, hammer**), the styles (boxing, muay
+  thai, taekwondo, judo, wrestling, sumo, capoeira, specials, magic, ninjutsu), **signature
+  styles**, **head gear**, health bars, colours, score, sound, slow-motion finish, knockout
+  replay, reduced flashing, always on top, reset size, quit.
 - **Picture background**: *Background → Picture* plus **Choose a picture…** (PNG/JPG/GIF/BMP/WEBP —
   any image on the PC) and **Picture brightness** (25/50/75/100%). The chosen file is copied to
   `%LOCALAPPDATA%\StickBrawl\pics\bg.*`, exposed through a second WebView2 virtual host
@@ -50,10 +52,11 @@ crates and barrels, items, generated sound effects, slow-motion finish and knock
   - *Divine freeze*: an ice ring that encases nearby fighters in ice for 2.2 s.
   - *Divine life*: a green ring that heals every fighter near the click point by 3.5% of their
     health (never past the full bar).
-  - *Divine drag*: press on a fighter to lift it, carry it with the pointer, release to drop it —
-    a quick flick throws it. While held it cannot act or fall (`wait` state, pinned each frame).
-  The last three are injected by the wrapper (`src/ClickFx.cs`) through the engine's modules
-  (`world.js`, `fx.js`, `moves.js`, `sound.js`) without touching `www/`.
+  - *Divine drag*: the engine's own grab (`dragthrow`, `wallpaper/drag.js`) — press on a fighter to
+    take hold of it, carry it with the pointer and release to drop or fling it; nothing here takes
+    health, so a throw never decides a round.
+  The lightning, the freeze and the life are injected by the wrapper (`src/ClickFx.cs`) through the
+  engine's modules (`world.js`, `fx.js`, `moves.js`, `sound.js`) without touching `www/`.
 - If WebView2 is missing, the same page is opened by **Microsoft Edge** in app mode (`--app`)
   with a tiny local static server on `127.0.0.1` (`src/WebServer.cs`).
 - Settings are stored in `%APPDATA%\StickBrawl\settings.txt`; a startup line is logged to
