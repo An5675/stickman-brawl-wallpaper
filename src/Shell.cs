@@ -305,6 +305,9 @@ namespace StickBrawl
                 Put(all, "knockoutreplay", B(opt.Replay));
                 Put(all, "reducemotion", B(opt.ReduceMotion));
                 Put(all, "clickblast", B(opt.ClickFx == "shock"));
+                Put(all, "dragthrow", B(opt.ClickFx == "drag"));      // the engine's own grab and throw
+                Put(all, "signaturestyles", B(opt.Signature));
+                Put(all, "headgear", B(opt.Headgear));
                 Put(all, "soundvolume", opt.Volume.ToString());
 
                 var sb = new System.Text.StringBuilder();
@@ -415,7 +418,7 @@ namespace StickBrawl
             m.Items.Add(Combo("mode", new string[] { "m.ffa|ffa", "m.teams2|teams", "m.teams3|teams3", "m.teams4|teams4" },
                 delegate (string v) { opt.Mode = v; }));
 
-            m.Items.Add(Combo("rules", new string[] { "r.normal|normal", "r.king|king", "r.boss|boss", "r.ladder|ladder", "r.survival|survival", "r.tournament|tournament" },
+            m.Items.Add(Combo("rules", new string[] { "r.normal|normal", "r.king|king", "r.boss|boss", "r.ladder|ladder", "r.survival|survival", "r.tournament|tournament", "r.random|random" },
                 delegate (string v) { opt.Rules = v; }));
 
             m.Items.Add(Combo("speed", new string[] { "=50%|50", "=75%|75", "=100%|100", "=125%|125", "=150%|150", "=200%|200" },
@@ -424,7 +427,7 @@ namespace StickBrawl
             m.Items.Add(Combo("size", new string[] { "=75%|75", "=100%|100", "=125%|125", "=150%|150" },
                 delegate (string v) { opt.Scale = int.Parse(v); }));
 
-            var bgMenu = Combo("bg", new string[] { "b.plain|plain", "b.dojo|dojo", "b.rooftop|rooftop", "b.comic|comic", "b.daynight|daynight", "b.arena|arena", "b.picture|picture" },
+            var bgMenu = Combo("bg", new string[] { "b.plain|plain", "b.dojo|dojo", "b.rooftop|rooftop", "b.comic|comic", "b.daynight|daynight", "b.arena|arena", "b.picture|picture", "b.random|random" },
                 delegate (string v) { opt.Bg = v; });
             var picIt = new ToolStripMenuItem(Loc.T("pic.choose"));
             picIt.Click += delegate { ChoosePicture(); };
@@ -454,6 +457,8 @@ namespace StickBrawl
             extra.DropDownItems.Add(Toggle("x.moving", delegate { return opt.Moving; }, delegate (bool v) { opt.Moving = v; }));
             extra.DropDownItems.Add(Toggle("x.props", delegate { return opt.Props; }, delegate (bool v) { opt.Props = v; }));
             extra.DropDownItems.Add(Toggle("x.items", delegate { return opt.Items; }, delegate (bool v) { opt.Items = v; }));
+            extra.DropDownItems.Add(Toggle("x.signature", delegate { return opt.Signature; }, delegate (bool v) { opt.Signature = v; }));
+            extra.DropDownItems.Add(Toggle("x.headgear", delegate { return opt.Headgear; }, delegate (bool v) { opt.Headgear = v; }));
             extra.DropDownItems.Add(Toggle("x.super", delegate { return opt.Super; }, delegate (bool v) { opt.Super = v; }));
             extra.DropDownItems.Add(Toggle("x.magic", delegate { return opt.Magic; }, delegate (bool v) { opt.Magic = v; }));
             extra.DropDownItems.Add(Toggle("x.ninja", delegate { return opt.Ninja; }, delegate (bool v) { opt.Ninja = v; }));

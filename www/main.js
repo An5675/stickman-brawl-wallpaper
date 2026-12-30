@@ -8,27 +8,27 @@ import { clamp, sgn } from './util.js';
 import { L, JOINTS, GUARD, VICTORIES, TAUNTS, fk, WALK, walkPose } from './skeleton.js';
 import { MOVES, SUPER, MAGIC, NINJA, FOLLOW, MOVE_BY } from './moves.js';
 import {
-  S, worldW, floorTop, DEPTH, groundY, redraw, setRedraw, resize, SOLID, LYING, isEnemy, fighters,
+  worldW, floorTop, DEPTH, groundY, redraw, setRedraw, resize, SOLID, LYING, isEnemy, fighters,
   sparks, fx, shots, shake, freeze, freezeGap, setShake, setFreeze, setFreezeGap, victoryOf,
-  setSlowmoT, view, slowmoRate, stats
+  setSlowmoT, worldAt, slowmoRate, stats
 } from './world.js';
 import {
   layoutPlatforms, relandThrows, settleFx, ledgeOf, span, firstHitDown, ragPlatform, ragCorners, ledges, driftSetting,
   driftKeep, driftLedges
 } from './platforms.js';
-import { shatterIce, crack, impact } from './fx.js';
+import { crack, impact, blastThrow } from './fx.js';
 import { snd, sfx, soundSetVolume, soundSetPaused } from './sound.js';
-import { RAG_H, ragView } from './ragdoll.js';
+import { pushRag, ragView } from './ragdoll.js';
 import { hitTest } from './reach.js';
 import { pickTarget, pickMove } from './ai.js';
 import { music, musicReset } from './music.js';
-import { COMBO_NEXT, COMBO_MAX } from './fighter.js';
+import { COMBO_NEXT, COMBO_MAX } from './hits.js';
 import { LOOK, LAG } from './motion.js';
 import {
   roundOver, roundTime, setRoundTime, score, newRound, winnerText, checkRound, tourney, bracketBox,
   roundRulesStep, dealStyles
 } from './rounds.js';
-import { takeJoints, keepTumble } from './ease.js';
+import { takeJoints } from './ease.js';
 import { updateShots } from './shots.js';
 import {
   items, spawnItem, clearItems, STAFF_STRIKES, STAFF_MOVE, staffTip, withStaff, steerBoomerang,
@@ -39,9 +39,10 @@ import {
 } from './props.js';
 import { weather, weatherT, setWeatherT, weatherPicked, pickWeather } from './weather.js';
 import { parseNames, nameOf, gearOf, colorOf, stepTag, render } from './render.js';
-import { bg, loadPicture, repaint, crowd, crowdStep } from './background.js';
+import { bg, loadPicture, repaint, crowd, crowdStep, stepScene, shownTheme } from './background.js';
 import { replay, replayClear, recordReplay, replayRun, between, charging, CLONE_KEYS, GLIDE_KEYS } from './replay.js';
 import { newLeapSteps, LATE } from './specials.js';
+import { takeHold, dragTo, endDrag, letGo, stepHold, flungHits } from './drag.js';
 
 // A smear frame: through a strike's active time, the band its lead limb sweeps over the last
 // SMEAR_AGE seconds is drawn as a faded fill (drawFighter), so a fast kick reads as a blur of motion
@@ -156,6 +157,7 @@ function update(dt, real = dt) {
     }
   }
   if (props.length) bodiesBreakProps();
+  flungHits();
   const met = fighters.flatMap(f => [...f.struck.splice(0), f.checkHit()].map(h => ({ f, h })))
     .filter(o => o.h).sort((a, b) => a.h.order - b.h.order);
   for (const { f, h } of met) f.landHit(h);
@@ -171,7 +173,9 @@ function update(dt, real = dt) {
     if (fx[i].t >= fx[i].dur) fx.splice(i, 1);
   }
   checkRound(dt, real);
+  stepHold(real);   // Once the round is judged: one that ends or starts ends a hold (#1063)
   crowdStep(dt, roundOver);
+  stepScene(dt);
 }
 
 // ---------- Main loop ----------
@@ -191,7 +195,7 @@ let paused = false, last = performance.now(), next = 0, acc = 0;
 // (issue #621).
 let wePaused = false, hidden = document.visibilityState === 'hidden';
 paused = hidden;   // A page opened in a background tab starts held
-function holdFight() { paused = wePaused || hidden; soundSetPaused(paused); }
+function holdFight() { paused = wePaused || hidden; if (paused) letGo(); soundSetPaused(paused); }
 if (typeof document.addEventListener === 'function') {
   document.addEventListener('visibilitychange', () => { hidden = document.visibilityState === 'hidden'; holdFight(); });
 }
@@ -296,6 +300,7 @@ function frame(now) {
   const sim = real * cfg.speed * slowmoRate(real);
   // The round time-out counts real time, like the win banner (issue #533)
   if (!roundOver) setRoundTime(roundTime + real);
+  stepHold(real);   // So does the longest hold (#1063)
   acc += sim;
   while (acc > 1e-9 && replay.phase !== 'play') {
     // Hit stop is counted in game time, so it is shortened by Speed, and it spends exactly the
@@ -361,6 +366,7 @@ window.wallpaperPropertyListener = Object.assign(window.wallpaperPropertyListene
     if (p.audioreactive) { cfg.audio = p.audioreactive.value; musicReset(); }
     if (p.audiostrength) cfg.audioStrength = p.audiostrength.value / 100;
     if (p.clickblast) cfg.clickBlast = p.clickblast.value;
+    if (p.dragthrow) { cfg.dragThrow = p.dragthrow.value; if (!cfg.dragThrow) letGo(); }
     if (p.items) { cfg.items = p.items.value; if (!cfg.items) clearItems(true); }
     let styles = false;
     for (const s of Object.keys(cfg.styles)) if (p['style' + s]) { cfg.styles[s] = p['style' + s].value; styles = true; }
@@ -415,41 +421,36 @@ window.addEventListener('pointerdown', () => { if (!paused && cfg.sound && snd.a
 const BLAST_R = 150, BLAST_COOL = 0.5;
 let blastAt = -Infinity;
 function clickBlast(e) {
-  if (!cfg.clickBlast || paused || replay.phase === 'play' || e.button > 0) return;
+  if (!cfg.clickBlast) return;
   const now = (e.timeStamp ?? performance.now()) / 1000;
   if (now - blastAt < BLAST_COOL) return;
   blastAt = now;
-  const x = (e.clientX - view.x) / (S * view.z), y = (e.clientY - view.y) / (S * view.z);   // Screen to world, as render() last drew it
+  const { x, y } = worldAt(e);
   impact(x, y, true);
   // The dojo, rooftop, day-and-night and arena themes paint floor from the floor's back edge to the
   // bottom of the screen, so there a click anywhere below that edge cracks the floor (issue #257)
-  const paintedFloor = ['dojo', 'rooftop', 'daynight', 'arena'].includes(cfg.bgTheme);
+  const paintedFloor = ['dojo', 'rooftop', 'daynight', 'arena'].includes(shownTheme());
   const onFloor = y >= floorTop - 6 && (paintedFloor || y <= floorTop + DEPTH + 6);
   // A click a little above the back edge counts as on it, so the crack starts there (#989)
   if (onFloor) crack(x, Math.max(y, floorTop), 'ground', 60); else crack(x, y, 'wall', 60);
   for (const f of fighters) {
-    if (f.rag) {
-      for (const o of Object.values(f.rag.pts)) {
-        const dx = o.x - x, dy = o.y - y, d = Math.hypot(dx, dy) || 1;
-        if (d >= BLAST_R) continue;
-        const v = 300 + 600 * (1 - d / BLAST_R);
-        o.px = o.x - dx / d * v * RAG_H; o.py = o.y - (dy / d * v - 250) * RAG_H;
-      }
-      f.rag.age = Math.min(f.rag.age, 3.5);   // A body at rest simulates again
-      continue;
-    }
-    if (!f.alive || f.invis || f.state === 'thrown' || f.state === 'wait') continue;
+    if (f.rag) { pushRag(f.rag, x, y, BLAST_R); continue; }
+    if (!f.alive || f.invis || f.state === 'thrown' || f.state === 'grabbed' || f.state === 'wait') continue;
     const c = f.bodyPoint(), dx = c.x - x, dy = c.y - y, d = Math.hypot(dx, dy);
     if (d >= BLAST_R) continue;
-    const k = 1 - d / BLAST_R, uy = d ? dy / d : 0;
-    if (f.state === 'frozen') shatterIce(c);   // The blast shatters the ice as a hit does (issue #354)
-    const keep = keepTumble(f);
-    f.clearMove();
-    f.launch(sgn(dx) * (260 + 540 * k), (220 + 480 * k) * clamp(0.5 - uy, 0.3, 1.5));
-    keep();   // From how a tumbling, lying or climbing body was drawn (#819)
+    const { vx, va } = blastThrow(dx, dy, d, BLAST_R);
+    f.blow(vx, va);
   }
 }
-window.addEventListener('pointerdown', clickBlast);
+// A press on a fighter takes hold of it with Drag to throw on (drag.js, #1063); any other press may blast
+window.addEventListener('pointerdown', e => {
+  if (paused || replay.phase === 'play' || e.button > 0) return;
+  if (!takeHold(e)) clickBlast(e);
+});
+window.addEventListener('pointermove', dragTo);
+for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, endDrag);
+window.addEventListener('pointerout', e => { if (!e.relatedTarget) endDrag(e); });   // Out of the window, onto nothing in it
+window.addEventListener('blur', letGo);
 resize();
 newRound();
 // Settings that came before this module ran, applied as if they had come just after it

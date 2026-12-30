@@ -1,14 +1,14 @@
 // Hit detection, and the reach of each move (#626) that the AI plans with (issue #620)
-import { clamp, approach, sgn, mid } from './util.js';
-import { L, P, clonePose, CHARGE, FIRE, DIVE, FLING, fk } from './skeleton.js';
+import { clamp, approach, sgn, mid, easeOut } from './util.js';
+import { L, P, clonePose, lerpPose, CHARGE, FIRE, DIVE, FLING, fk } from './skeleton.js';
 import { BEAM_FIRE } from './moves.js';
 import { worldW, G, groundY, maxAlt, SOLID } from './world.js';
 import {
-  FLOOR, isFloor, surfaceOf, surfaceUnder, topY, fits, placeOn, firstHitDown, platformAlt
+  FLOOR, isFloor, surfaceOf, surfaceUnder, ledgeOf, topY, span, fits, placeOn, firstHitDown, ledgeBetween, platformAlt
 } from './platforms.js';
 import { altSeen } from './ai.js';
-import { BOOMERANG } from './items.js';
-import { wallrunFits, wallrunReady } from './specials.js';
+import { BOOMERANG, lob, fall, toolPoints } from './items.js';
+import { wallrunFits, wallrunReady, homeDepth } from './specials.js';
 import { reelSlide } from './fx.js';
 
 // ---------- Hit detection ----------
@@ -80,7 +80,8 @@ function pathHits(O, E, J, pad = 0) {
 // Each entry of REACH: depth, how far in depth it hits (a homing move steers its depth, a teleport
 // appears at the target's); alt, the band above and below its own height it hits in, for moves
 // that hit at their own height; fits(me, t), what else it needs; ready(me, t), what is looked into only
-// when it is about to start, over a few steps (inReach alone); parts, the joints warn() measures
+// when it is about to start (inReach alone): a wall run's leap, over a few steps, and a dive's flight from
+// the depth it starts at (#1017); parts, the joints warn() measures
 // its line or flight against; soonest(me, t, R, m), the soonest a move that takes a while can hit t,
 // in seconds, before which t must not have come down lying from a tumble (#668); and the numbers
 // of its hit code. tests/reach-grid.test.mjs runs every
@@ -95,10 +96,13 @@ const REACH = {
   // warning, chaining, a clash and the hit itself (sweepHit), which before #626 alone took any
   // body the fist met: the feet of a fighter jumping over, a few hits in a hundred, which no
   // strike is picked or warned for
-  strike: { depth: 16, alt: 35 },
+  strike: { depth: 16, alt: 35, ready: lungeReady },
   // checkHit's grab: within 14 in depth and 30 in height. A warning of a throw reaches as far
   // (#626), where it took the strikes' 16 and 35 before
   grab: { depth: 14, alt: 30 },
+  // The hammer's head and handle hit with pad round their middle line (#1014); as high as a strike,
+  // since one more than 40 lower is passed over
+  hammer: { depth: 16, alt: 35, pad: 5 },
   // The punches land on the nearest body in front, within reach, then the finisher's (frontEnemy,
   // 45 above or below): picked as far, where the pick took 35 before #626
   barrage: { depth: 16, alt: 45, reach: 48, fin: 56 },
@@ -113,7 +117,7 @@ const REACH = {
   // slower than turn or cap above where it started; then dives at speed, aimed aimUp above the
   // target's feet at minA to maxA down, turning at most turnRate toward its body, its foot hitting with pad
   dive: { homing: true, depth: 16, jump: 660, turn: 120, cap: 230, speed: 860, drift: 260, carry: 0.6, aimUp: 30,
-    minA: 0.3, maxA: 1.25, turnRate: 2.5, pad: 8, fits: diveFits, soonest: diveSoonest },
+    minA: 0.3, maxA: 1.25, turnRate: 2.5, pad: 8, fits: diveFits, ready: diveReady, soonest: diveSoonest },
   // Jumps at jump, carried forward at carry times the distance (at most maxVx), turns down at the
   // top (after at least up seconds, or after airDelay in the air) and comes down at fall, keeping
   // keep of its speed; the shockwave runs radius along the surface it lands on, up to height above it
@@ -143,6 +147,9 @@ const REACH = {
   // Its outbound flight slows to a stop after half its speed (see steerBoomerang), so it reaches no
   // farther; the way back retraces it
   boomerang: { depth: 16, graze: 2, pad: 4, spread: 0.02, aims: [[FLING, 'hF', 0]], parts: SHOT_PARTS, fits: shotsFit, out: () => BOOMERANG.speed / 2 },
+  // The bomb homes in on its target's depth as it is lobbed. Its blast takes in every body whose middle is
+  // within radius of it, and which is within depth of it (blastOn, #1014)
+  bomb: { homing: true, depth: 40, radius: 110, aims: [[FLING, 'hF', 0]], fits: bombFits },
 };
 // The turns across a volley's spread its reach model tries, as shares of the spread
 const VOLLEY = Array.from({ length: 25 }, (_, i) => i / 12 - 1);
@@ -161,7 +168,7 @@ function poseJoint(f, pose, k, dir = f.facing) {
 }
 // The reach of move m
 function reachOf(m) {
-  return m.type ? REACH[m.type] || {} : m.grab ? REACH.grab : REACH.strike;
+  return m.type ? REACH[m.type] || {} : m.grab ? REACH.grab : m.hammer ? REACH.hammer : REACH.strike;
 }
 // Whether a height difference d is inside reach R's band, when it has one
 const inBand = (R, d) => R.alt === undefined || Math.abs(d) < R.alt;
@@ -213,7 +220,47 @@ function wallrunSoonest(me, t, R) {
 function inReach(me, m, t) {
   const R = reachOf(m), dist = Math.abs(t.x - me.x);
   return dist >= m.range[0] && dist <= m.range[1] && (R.homing || Math.abs(t.z - me.z) <= R.depth) &&
-    inBand(R, t.alt - me.alt) && reachable(me, m, t) && (!R.ready || R.ready(me, t));
+    inBand(R, t.alt - me.alt) && reachable(me, m, t) && (!R.ready || R.ready(me, t, R, m));
+}
+// A strike's range counts on its lunge, which stops at the end of the ledge it stands on: a flying side
+// kick begun near one falls that much short (#1102)
+function lungeReady(me, t, R, m) {
+  const ledge = ledgeOf(me);
+  if (!ledge) return true;
+  const [x0, x1] = span(ledge), dir = sgn(t.x - me.x), room = dir > 0 ? x1 - me.x : me.x - x0;
+  // As far as it goes by the middle of its active time, at the speed updAttack() gives it
+  return Math.abs(t.x - me.x) <= m.range[1] - Math.max(0, runIn(m, m.wind + m.act / 2) - room);
+}
+// How far strike m's lunge carries it in T seconds, as updAttack() has it go until it is through
+const runIn = (m, T) => m.lunge * 1.4 * T / (m.wind + m.act);
+// Whether strikes m and n, begun together d apart at each other, would carry the two past each other before both
+// are out (#1109), n answering m. Only where m leaves the floor (hop): two on their feet cannot pass, they push
+// each other apart, and what may answer a strike from the floor runs too short a way to pass it. Two that would
+// end their wind-ups closer than PASS_PAD are past each other before a leg is straight
+const PASS_PAD = 4;
+function passBy(d, m, n) {
+  return !!m.hop && d < runIn(m, m.wind) + runIn(n, n.wind) + PASS_PAD;
+}
+const GRAZE = 2;   // A strike must go this much deeper into a falling body than a hit asks, as its limbs move while it falls
+// Whether strike m, begun now, lands on t, which falls tipped over (stagger()) and cannot be hit once it lies
+// (#1110). Flown step by step, as updAttack() swings it and updLaunched() has t fall: a body on its way
+// down is at the height of each strike for a few steps only
+function meetsFall(me, m, t) {
+  const dir = sgn(t.x - me.x), side = m.spin ? -dir : dir;   // A spinning kick strikes with its back turned
+  const dt = 1 / 60, J = t.joints(), pose = clonePose(m.W);
+  let from = null;
+  for (let T = Math.ceil(m.wind / dt) * dt; T <= m.wind + m.act * 0.5; T += dt) {
+    if (liesBy(t, T)) return false;
+    lerpPose(m.W, m.A, easeOut((T - m.wind) / (m.act * 0.5)), pose);
+    const up = T - m.wind * 0.6, S = fk(pose);   // Since its jump, when it has one
+    const x = placeOn(surfaceOf(me), me.x + dir * runIn(m, T)), y = groundY(me.z) - me.alt - (m.hop ? m.hop * up - G * up * up / 2 : 0);
+    const to = (toolPoints(S, m) ?? [S[m.hit]]).map(p => ({ x: x + side * p.x, y: y + p.y }));
+    const body = {}, down = G * T * T / 2 - t.va * T;
+    for (const k in J) body[k] = { x: J[k].x + t.vx * T, y: J[k].y + down };
+    if (to.some((p, i) => pathHits((from ?? to)[i], p, body, -GRAZE))) return true;
+    from = to;
+  }
+  return false;
 }
 // The rising uppercut: from band below it up to its rise plus band above, not so high that its drift
 // carries it past the target before it rises there. Its rise stops at the jump ceiling.
@@ -225,18 +272,30 @@ function risingFits(me, t, R) {
 }
 // The dive: from a ledge at the jump ceiling (large figure sizes) there is no room to jump, and it
 // lands at once (#498). It dives down at the target and stops when it would steer upward (#215),
-// so the target's body must be below where the jump tops out (#339).
-function diveFits(me, t, R) {
-  if (!me.aloft() && me.surfaceAlt() >= maxAlt(me.z) - 1) return false;
+// so the target's body must be below where the jump tops out (#339). Asked twice: fits, for reachable, as
+// if me had walked to t's depth, and ready, for inReach, from the depth me is at now, gliding on in depth
+// through the jump at the speed it has. Flown from t's depth alone, a dive at a target 60 deeper counted as
+// a hit, and at large figure sizes one at a target a step nearer the viewer started below the ledge that
+// caught the real one (#1017).
+function diveFits(me, t, R) { return diveHits(me, t, R, t.z, 0); }
+function diveReady(me, t, R) { return diveHits(me, t, R, me.z, me.vz); }
+// Whether a dive that starts at depth z, gliding at vz, hits t
+function diveHits(me, t, R, z, vz) {
+  // A ledge's top is at one screen height at every depth, so its altitude is the one at z
+  const air = me.aloft(), base = air ? me.alt : groundY(z) - topY(surfaceOf(me), z);
+  if (!air && base >= maxAlt(z) - 1) return false;
   if (!t.W) return true;
-  const air = me.aloft(), va = air ? Math.max(me.va, R.turn) : R.jump, base = air ? me.alt : me.surfaceAlt();
-  const top = Math.min(base + (va * va - R.turn * R.turn) / (2 * G), base + R.cap, maxAlt(me.z));
-  // Where the dive starts, seen at t's depth, which it homes in on: the jump drifts toward t
-  const f = sgn(t.x - me.x) || me.facing, rise = air ? 0 : (va - R.turn) / G;
-  let P = { x: me.x + f * Math.min(R.drift, Math.abs(t.x - me.x) * R.carry) * rise, y: groundY(t.z) - top };
+  const va = air ? Math.max(me.va, R.turn) : R.jump;
+  const top = Math.min(base + (va * va - R.turn * R.turn) / (2 * G), base + R.cap, maxAlt(z));
+  // Where the dive starts: the jump drifts toward t
+  const f = sgn(t.x - me.x), rise = (va - R.turn) / G;
+  const drift = air ? 0 : Math.min(R.drift, Math.abs(t.x - me.x) * R.carry) * rise;
+  z += vz * rise;
+  let P = { x: me.x + f * drift, y: groundY(z) - top };
   // Its flight, as u_dive steers it: aimed at a point above t's feet, then turning at most turnRate
-  // toward t's body. It misses once it would steer upward (#215), and lands on the first surface it
-  // comes down onto. Its foot, held out ahead, sweeps through t with pad, as sweepHit does.
+  // toward t's body, and toward t's depth as homeTo does, which moves it on the screen too. It misses once
+  // it would steer upward (#215), and lands on the first surface it comes down onto. Its foot, held out
+  // ahead, sweeps through t with pad, once within R.depth of it, as sweepHit does.
   const c = mid(t.W.sh, t.W.hip), dt = 1 / 60;
   let a = clamp(Math.atan2(groundY(t.z) - t.alt - R.aimUp - P.y, Math.abs(t.x - P.x)), R.minA, R.maxA);
   const pose = clonePose(DIVE);
@@ -248,14 +307,17 @@ function diveFits(me, t, R) {
     const want = Math.atan2(c.y - P.y, Math.abs(c.x - P.x));
     a += clamp(want - a, -R.turnRate * dt, R.turnRate * dt);
     if (a < 0) return false;
-    const Q = { x: P.x + f * Math.cos(a) * R.speed * dt, y: P.y + Math.sin(a) * R.speed * dt };
-    // Its feet come down on a ledge top or the floor
+    z += vz * dt;
+    const Q = { x: P.x + f * Math.cos(a) * R.speed * dt, y: P.y + (Math.sin(a) * R.speed + vz) * dt };
+    // Its feet come down on a ledge top, or on the floor, in a step in which it still hits: one that turns
+    // down level with a ledge stands on it before its kick is out
     const feet = p => ({ x: p.x - f * from.x, y: p.y - from.y });
-    if (firstHitDown(feet(P), feet(Q)) || feet(Q).y >= groundY(t.z)) return false;
-    P = Q;
-    const F = { x: P.x + f * foot.x, y: P.y + foot.y };
-    if (pathHits(F0 || F, F, t.W, R.pad)) return true;
-    F0 = F;
+    if (firstHitDown(feet(P), feet(Q))) return false;
+    const F = { x: Q.x + f * foot.x, y: Q.y + foot.y };
+    if (Math.abs(t.z - z) <= R.depth && pathHits(F0 || F, F, t.W, R.pad)) return true;
+    if (feet(Q).y >= groundY(z)) return false;
+    P = Q; F0 = F;
+    vz = homeDepth(t.z - z);   // From its second step on: the first still glides as the jump did
   }
   return false;
 }
@@ -295,6 +357,13 @@ function clonesFit(me, t, R) {
 }
 // Specials that carry their fighter along at a speed of their own instead of slowing it
 const CARRIED = new Set(['barrage', 'rising', 'dive', 'slam', 'teleport', 'wallrun', 'clones', 'smoke']);
+// The speed a dash at speed vx leaves its fighter: at most its walking speed, or it would slide on
+// past the target (#1065), and none after a rush, which ends where it was aimed (#494)
+const afterDash = (vx, rushing) => rushing ? 0 : clamp(vx, -110, 110);
+// The depth speed a strike begun in a rush keeps, from vz with its target dz off in depth: at most the one
+// that updAttack's slowing (300 a second) brings to a stop there. The whole of it slid on past the target
+// (#1089), and none would leave the gap the rush was closing (#494)
+const rushDepth = (vz, dz) => sgn(dz) * Math.min(Math.abs(vz), Math.sqrt(2 * 300 * Math.abs(dz)));
 // The x t will be at T seconds from now if it does nothing new (#750): a dash or a dodge runs for
 // what is left of it, then t slows to its walking speed, or stops, as after a dodge or a rush; a
 // leap slows to the speed it drifts at in the air until it lands; a strike lunges on until it is
@@ -312,6 +381,7 @@ function aheadX(t, T) {
   let tx = o ? o.x : 0;
   let { x, alt, va, vx, dash, evade } = t, air = t.state === 'air', dodged = false;
   for (let k = 1; k <= n; k++) {
+    if (dash > 0 && dash <= dt) vx = afterDash(vx, t.rushing);
     if (m) {
       if (m.type) vx = approach(vx, 0, 700 * dt);
       else vx = t.st + k * dt < out ? t.facing * m.lunge * 1.4 / out : approach(vx, 0, 500 * dt);
@@ -324,7 +394,7 @@ function aheadX(t, T) {
       if (va <= 0 && alt <= platformAlt(x, t.z, feet)) air = false;
     } else {
       if (evade > 0) { evade -= dt; vx = approach(vx, 0, 500 * dt); dodged = true; }
-      if (dash > 0) { dash -= dt; if (dash <= 0 && t.rushing) vx = 0; }
+      if (dash > 0) dash -= dt;
       if (evade <= 0 && dash <= 0) vx = approach(vx, dodged ? 0 : clamp(vx, -110, 110), 600 * dt);
     }
     x = placeOn(on, x + vx * dt);
@@ -376,8 +446,27 @@ function shotsFit(me, t, R) {
     return pathHits(O, E, t.W, R.pad);
   }));
 }
+// Where the middle of t's body is from a bomb at it (x, z, alt), as { dx, dy, d }, or null when its blast
+// does not reach there, or a ledge between the two stops it, as one stops lightning and a slam (#1042).
+// Heights are seen from the bomb's depth (altSeen), as everywhere else (#350)
+function blastOn(it, t) {
+  const { depth, radius } = REACH.bomb, c = t.bodyPoint();
+  const dx = c.x - it.x, dy = c.y - (groundY(t.z) - t.alt) - (altSeen(it, t) - it.alt), d = Math.hypot(dx, dy);
+  const feet = b => ({ x: b.x, y: groundY(b.z) - b.alt });
+  return Math.abs(t.z - it.z) <= depth && d < radius && !ledgeBetween(feet(it), feet(t)) ? { dx, dy, d } : null;
+}
+// The bomb: its flight, followed as updateItems() has it fly, ends in reach of t and on the surface t is on
+// or over, not on a ledge on the way there (#1042), and t, if it is tumbling, will not lie there by the time
+// the bomb goes off (#668)
+function bombFits(me, t, R) {
+  if (!t.W) return true;
+  const [pose, hand] = R.aims[0], it = lob(me, t, poseJoint(me, pose, hand, sgn(t.x - me.x) || me.facing));
+  if (liesBy(t, it.fuse)) return false;
+  for (let s = it.fuse; s > 0 && !it.rest; s -= 1 / 60) fall(it, 1 / 60);
+  return surfaceOf(it) === surfaceUnder(t.x, t.z, groundY(t.z) - t.alt) && !!blastOn(it, t);
+}
 
 export {
   segDist, lineEnd, shotPath, hitTest, hitOnPath, WARN_PAD, SHOT_MOVE, REACH, fkOf, poseJoint, reachOf, inBand,
-  reachable, inReach, aheadX
+  reachable, inReach, afterDash, rushDepth, aheadX, blastOn, passBy, meetsFall
 };

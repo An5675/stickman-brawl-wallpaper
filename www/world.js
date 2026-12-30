@@ -1,16 +1,17 @@
 // The canvas and the world's size, the resize, and the fight's shared state: the fighters,
 // screen shake, hit stops, slow motion and stats (issue #620). Other modules change this state
 // through its setters, as an imported binding cannot be assigned.
-import { cfg, onSides } from './config.js';
+import { cfg } from './config.js';
 import { clamp, ease } from './util.js';
 import { VICTORIES } from './skeleton.js';
-import { FLOOR, layoutPlatforms, relandThrows, settleFx, placeOn } from './platforms.js';
+import { FLOOR, ledges, layoutPlatforms, relandThrows, settleFx, placeOn } from './platforms.js';
 import { ragView } from './ragdoll.js';
-import { newRound, ladderQueue, layoutWaiting } from './rounds.js';
+import { newRound, ladderQueue, layoutWaiting, onSides } from './rounds.js';
 import { items } from './items.js';
 import { placeProps } from './props.js';
 import { bgHash } from './background.js';
 import { replayClear, viewZoom } from './replay.js';
+import { headTop } from './render.js';
 
 // ---------- Canvas and world ----------
 const canvas = document.getElementById('c');
@@ -85,8 +86,10 @@ function resize() {
   // in a hit stop) would show the bodies where they stood before the resize (issue #388)
   // An ease under way (ease.js) is over: its joints are in the world as it was before the resize
   for (const f of fighters) if (f.W) { f.ease = f.drawn = null; f.tag = undefined; f.W = f.rag ? f.rag.pts : f.joints(); f.V = f.rag ? ragView(f.rag) : f.viewJoints(); }
-  // Items on the floor too, or one left past the edge could never be picked up
-  for (const it of items) it.x = clamp(it.x, 40, worldW - 40);
+  // Items on the floor too, or one left past the edge could never be picked up. One on a ledge keeps its
+  // place across the screen, as the ledges do: left where it was, it could fall onto another's (#1064).
+  // layoutPlatforms has it falling, as it has any above the floor
+  for (const it of items) it.x = clamp(ledges().length && !it.rest ? it.x * worldW / oldW : it.x, 40, worldW - 40);
   // The props slide along their surfaces once the bodies and the items are where the resize puts
   // them, so one is not slid onto a body lying there (#677) and no item is left inside one (#755)
   placeProps();
@@ -115,7 +118,7 @@ function resize() {
 const TEAM_COLOR = ['#ff6b6b', '#4dabf7', '#ffcc00', '#00e699'];
 const TEAM_NAME = ['RED', 'BLUE', 'YELLOW', 'GREEN'];
 // The states a strike that got through leaves its target in, rather than blocked or shielded
-const LANDED = new Set(['hit', 'launched', 'frozen', 'ko']);
+const LANDED = new Set(['hit', 'fall', 'launched', 'frozen', 'ko']);
 const HIT_STATES = new Set(['idle', 'air', 'attack', 'hit', 'block', 'launched', 'splat', 'frozen']);
 const SOLID = new Set(['idle', 'attack', 'hit', 'block', 'frozen']);
 // States in which a fighter lies or turns between lying and standing, kept inside the walls (issue #244)
@@ -152,7 +155,12 @@ const BREATH = 2.4;   // Radians a second of a standing fighter's breath, about 
 // Unless motion is reduced, the view also zooms in up to 1 + SLOWMO_ZOOM times toward the
 // fighter knocked out, and back out as the slow motion ends.
 const SLOWMO_HOLD = 0.8, SLOWMO_EASE = 0.4, SLOWMO_ZOOM = 0.4, SLOWMO_ZOOM_IN = 0.2;
+const HEAD_GAP = 2;          // Kept between a head and the top of the screen by a zoom, in world units before it
 let slowmoT = -1, slowmoOn = null, lastKO = null;   // slowmoT: real time since it began, -1 when off
+// The most this frame's zoom may be: as a head comes down or is gone at once, the zoom goes back in no
+// faster than at its fastest on the way in, a frame at a time from what the last one drew (#1036)
+const SLOWMO_ZOOM_PACE = 2 * SLOWMO_ZOOM / SLOWMO_ZOOM_IN;
+let slowmoMost = Infinity;
 function setSlowmoT(v) { slowmoT = v; }
 function setSlowmoOn(v) { slowmoOn = v; }
 function setLastKO(v) { lastKO = v; }
@@ -160,9 +168,11 @@ function setLastKO(v) { lastKO = v; }
 // A click is turned back into world units with it, zoom and screen shake included.
 let view = { z: 1, x: 0, y: 0 };
 function setView(v) { view = v; }
+// Where in the world the pointer event e is, as render() last drew it
+const worldAt = e => ({ x: (e.clientX - view.x) / (S * view.z), y: (e.clientY - view.y) / (S * view.z) });
 // The slow motion takes the place of the knockout's hit stop: a hit stop counted in game time
 // would last four times as long under it and hold the body still for most of it (issue #495)
-function startSlowmo() { if (cfg.slowmo) { slowmoT = 0; slowmoOn = lastKO; freeze = 0; } }
+function startSlowmo() { if (cfg.slowmo) { slowmoT = 0; slowmoMost = Infinity; slowmoOn = lastKO; freeze = 0; } }
 // 1 while time is slow, easing to 0 as full speed comes back
 function slowmoLevel() {
   if (slowmoT < 0) return 0;
@@ -171,19 +181,34 @@ function slowmoLevel() {
 // The share of real time this frame runs as game time; moves the slow motion on by real seconds
 function slowmoRate(real) {
   if (slowmoT < 0) return 1;
-  const k = slowmoLevel();
+  const k = slowmoLevel(), zm = slowmoZoom();   // The bodies are still as the last frame drew them, so its zoom
+  slowmoMost = zm ? zm.z + SLOWMO_ZOOM_PACE * real : Infinity;
   slowmoT += real;
   if (slowmoT >= SLOWMO_HOLD + SLOWMO_EASE) slowmoT = -1;
   return 1 - 0.75 * k;
+}
+// The most the view can zoom in about the world height y with the heads of the bodies in list, as
+// they are drawn and with what they wear (headTop, #1068), still under the top of the screen: 200%
+// Figure size leaves little over them (#1036). Infinity where none is above y; a head out of the
+// picture as it is holds it at 1.
+function headRoom(y, list) {
+  let z = Infinity;
+  for (const f of list) {
+    if (!f.V || f.invis) continue;
+    const top = Math.max(0, headTop(f) - HEAD_GAP);
+    if (top < y) z = Math.min(z, y / (y - top));
+  }
+  return z;
 }
 // This frame's slow-motion zoom: the scale z and the screen point (cx, cy) it zooms about,
 // which stays where it is on screen; null when there is none
 function slowmoZoom() {
   if (slowmoT < 0 || cfg.reduceMotion) return null;
-  const z = 1 + SLOWMO_ZOOM * ease(clamp(slowmoT / SLOWMO_ZOOM_IN, 0, 1)) * slowmoLevel();
+  const full = 1 + SLOWMO_ZOOM * ease(clamp(slowmoT / SLOWMO_ZOOM_IN, 0, 1)) * slowmoLevel();
   // The hip as it is drawn, between two steps: at a quarter of the speed a step comes every fourth frame (#879)
   const f = slowmoOn, p = !f ? { x: worldW / 2, y: worldH / 2 } : f.rag ? (f.V ?? f.rag.pts).hip : { x: f.x, y: groundY(f.z) };
-  return { z, cx: clamp(p.x * S, 0, SW), cy: clamp(p.y * S, 0, SH) };
+  const y = clamp(p.y, 0, worldH);
+  return { z: Math.min(full, headRoom(y, fighters), slowmoMost), cx: clamp(p.x * S, 0, SW), cy: y * S };
 }
 // Replaces the world transform with one zoomed in about the knocked-out fighter, which stays
 // where it is on screen; (ox, oy) is the screen shake
@@ -201,5 +226,5 @@ export {
   setRedraw, resize, TEAM_COLOR, TEAM_NAME, LANDED, HIT_STATES, SOLID, LYING,
   SUB_STATES, isEnemy, fighters, setFighters, sparks, fx, shots, shake, freeze, freezeGap, SHAKE_MOST, setShake, setFreeze,
   setFreezeGap, hitStop, victoryOf, BREATH, lastKO, setSlowmoT, setSlowmoOn, setLastKO, view,
-  setView, startSlowmo, slowmoRate, slowmoZoom, slowmoView, stats
+  setView, worldAt, startSlowmo, slowmoRate, headRoom, slowmoZoom, slowmoView, stats
 };

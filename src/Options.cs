@@ -34,6 +34,8 @@ namespace StickBrawl
         public bool ReduceMotion = true;
         public string ClickFx = "shock";   // shock | bolt | freeze | off
         public string Lang = "en";          // en | it | es | zh | ja | ko (English at first start)
+        public bool Signature = false;      // signature styles (the engine deals a main style each)
+        public bool Headgear = false;       // head gear: headbands, masks, caps, topknots
         public int Volume = 50;
 
         // Window rectangle, saved as "left,top,width,height"; empty = use the default.
@@ -89,6 +91,8 @@ namespace StickBrawl
                         case "clickblast": if (v == "1") o.ClickFx = "shock"; break;   // vecchie impostazioni
                         case "clickfx": o.ClickFx = v; break;
                         case "lang": o.Lang = v; break;
+                        case "signature": o.Signature = v == "1"; break;
+                        case "headgear": o.Headgear = v == "1"; break;
                         case "picture": o.Picture = v; break;
                         case "picturebright": int pb; if (int.TryParse(v, out pb)) o.PictureBright = Math.Max(0, Math.Min(100, pb)); break;
                         case "volume": if (int.TryParse(v, out n)) o.Volume = Clamp(n, 0, 100); break;
@@ -128,6 +132,8 @@ namespace StickBrawl
                 sb.AppendLine("reducemotion=" + (ReduceMotion ? "1" : "0"));
                 sb.AppendLine("clickfx=" + ClickFx);
                 sb.AppendLine("lang=" + Lang);
+                sb.AppendLine("signature=" + (Signature ? "1" : "0"));
+                sb.AppendLine("headgear=" + (Headgear ? "1" : "0"));
                 sb.AppendLine("picture=" + Picture);
                 sb.AppendLine("picturebright=" + PictureBright);
                 sb.AppendLine("volume=" + Volume);

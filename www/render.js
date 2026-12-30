@@ -4,7 +4,7 @@ import { clamp, approach, ease, easeOut, sgn, shakeRand, mid } from './util.js';
 import { L, JOINTS } from './skeleton.js';
 import { ELEMENT, SMOKE, WOOD } from './moves.js';
 import {
-  ctx, SW, SH, dpr, S, worldW, worldH, floorTop, DEPTH, groundY, setRedraw, TEAM_COLOR, fighters,
+  ctx, SW, SH, dpr, S, worldW, worldH, floorTop, DEPTH, G, groundY, maxAlt, setRedraw, TEAM_COLOR, fighters,
   sparks, fx, shots, shake, view, setView, slowmoView
 } from './world.js';
 import { platformAlt, crackRoom, drawPlatforms } from './platforms.js';
@@ -17,7 +17,7 @@ import { drawShot } from './shots.js';
 import { drawItems, drawHeld } from './items.js';
 import { props, PROP_DARK, drawProp } from './props.js';
 import { weather, drawWeather } from './weather.js';
-import { bg, bgHash, drawRand, shownTheme, drawBackground, dropBackground } from './background.js';
+import { bg, bgHash, drawRand, shownTheme, shownScenes, headFillAt, drawBackground, dropBackground } from './background.js';
 import { replay, renderReplay, drawReplayTag } from './replay.js';
 import { bannerSpot, asOne, drawTitle } from './letters.js';
 import { paused } from './main.js';
@@ -177,16 +177,33 @@ const tagSize = () => Math.max(9, TEXT_MIN / S);
 const tagGap = () => tagSize() / 3;
 // Near the top of the screen a tag has no room above its health bar and goes beside it: right of it,
 // or left where the longest name (NAME_MAX characters of a full width) would not fit before the
-// right wall; in a narrow world, on the side with more room. f.tag is where it is: 0 above the bar,
-// 1 right of it, -1 left of it, and between them on its way, a part TAG_PACE a second (about 3 units
-// a step), so that a head swaying right where the tag changes places does not make the text hop
-// (issue #990). Undefined, the tag is where it goes. It leaves a place beside the bar only once the
-// head is TAG_STAY past where it would have gone there.
-const TAG_PACE = 4, TAG_STAY = 12;
+// right wall; in a narrow world, on the side with more room. A head swaying right where the tag
+// changes places does not make the text hop (issue #990): the tag goes at a pace of its own, TAG_PACE
+// places a second, and it leaves a place beside the bar only once the head is TAG_STAY past where it
+// would have gone there.
+// f.tag is where it is on a loop of four places round the bar, so that the text goes round the bar and
+// not across it (issue #1035): 0 above it, 1 right, 2 under and 3 left of it, then 4, above it again;
+// -1 is left too. It rests at all but the one under, which it passes from one side to the other: at the
+// top of the screen there is no room over the bar. Undefined, the tag is where it goes.
+const TAG_PACE = 3, TAG_STAY = 12;
+// The states in which a body stands, or is about to: on the ledge under it, if in the air
+const UPRIGHT = new Set(['idle', 'air', 'attack', 'hit', 'block', 'getup']);
+// The room there will be above the health bar once a jump or a launch is at its peak and once the body
+// stands on what is under it: a tag that waited for the bar to come up would be caught over it
+function roomSoon(f) {
+  const peak = f.va > 0 ? f.alt + f.va * f.va / (2 * G) : -Infinity;
+  return maxAlt(f.z) - Math.max(peak, UPRIGHT.has(f.state) ? f.surfaceAlt() : -Infinity);
+}
+// The place a tag at at goes to
 function tagGoal(f, at) {
-  if (hpBarY(f) >= HP_BAR_UP + tagGap() + tagSize() + (at ? TAG_STAY : 0)) return 0;
+  const top = Math.floor(at / 4) * 4, from = at - top;
+  // One getting up stands at its x, far from where its head lay
+  const x = f.state === 'getup' ? f.x : tagJoints(f).head.x;
   const turn = Math.max(worldW / 2, worldW - 16 - NAME_MAX * tagSize() - TAG_STAY);
-  return tagJoints(f).head.x <= turn + TAG_STAY * at ? 1 : -1;
+  const right = x <= turn + TAG_STAY * (from ? sgn(2 - from) : 0);
+  const room = Math.min(hpBarY(f) - HP_BAR_UP, roomSoon(f) + tagGap());
+  if (room >= tagGap() + tagSize() + (from ? TAG_STAY : 0)) return from <= 1 || (from < 3 && right) ? top : top + 4;
+  return right ? top + 1 : from ? top + 3 : top - 1;
 }
 const tagAt = f => f.tag ?? tagGoal(f, 0);
 // Moves a tag on by a step of dt. One out of sight has no way to go: it comes back in its place
@@ -195,20 +212,31 @@ function stepTag(f, dt) {
   f.tag = f.invis ? undefined : approach(at, tagGoal(f, at), dt * TAG_PACE);
 }
 function drawNameTags(list) {
-  const size = tagSize(), gap = tagGap();
+  const size = tagSize(), gap = tagGap(), tall = size * 0.8;
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   ctx.font = '700 ' + size + 'px sans-serif';
   for (const f of list) {
     const name = nameOf(f);
     if (!name || !f.alive || !f.W || f.invis) continue;
-    const hx = tagJoints(f).head.x, bx = hpBarX(f), bar = hpBarY(f) - HP_BAR_UP, at = tagAt(f), part = Math.abs(at);
-    ctx.globalAlpha = 0.85 * f.alpha; ctx.fillStyle = colorOf(f);
-    // Centred on the head above the bar, or beside the bar, which a wall may have moved in from the
-    // head. Either way it is kept inside the side walls (issue #248) and its text below the top edge
+    const hx = tagJoints(f).head.x, bx = hpBarX(f), bar = hpBarY(f) - HP_BAR_UP;
+    // Centred on the head above or under the bar, or beside the bar, which a wall may have moved in from
+    // the head. Either way it is kept inside the side walls (issue #248) and its text below the top edge.
+    // Between two places it goes all the way across before it goes down or up beside the bar, and back
+    // the other way
     const m = ctx.measureText(name).width, w = typeof m === 'number' ? m : 0;   // A test's stub canvas may give no number
     const inside = x => Math.max(0, Math.min(x, worldW - w));
-    const above = inside(hx - w / 2), beside = inside(at > 0 ? bx + 29 : bx - 3 - w);
-    ctx.fillText(name, above + (beside - above) * part, Math.max(bar - gap + (gap + 5) * part, size));
+    const at = tagAt(f), from = at - Math.floor(at / 4) * 4;
+    const mid = inside(hx - w / 2), beside = inside(from < 2 ? bx + 29 : bx - 3 - w);
+    const y0 = from > 1 && from < 3 ? bar + 4.5 + tall : bar - gap, y1 = bar + 5, across = Math.abs(beside - mid);
+    const gone = (1 - Math.abs(from % 2 - 1)) * (across + Math.abs(y1 - y0));
+    const x = approach(mid, beside, gone), y = Math.max(approach(y0, y1, Math.max(gone - across, 0)), size);
+    // A body may leap to the top faster than the text gets out of the way: on its way, the text fades
+    // where it comes within 2 of the bar, rather than lie across it. So it does beside one getting up,
+    // whose head may swing toward a wall. In place it never fades, not even where a wall pushes it over
+    // the bar in a narrow world
+    const off = Math.max(bx - x - w, x - bx - 26, bar - y, y - tall - bar - 2.5);
+    ctx.globalAlpha = 0.85 * f.alpha * (from % 1 || f.state === 'getup' ? clamp(off / 2, 0, 1) : 1); ctx.fillStyle = colorOf(f);
+    ctx.fillText(name, x, y);
   }
   ctx.globalAlpha = 1;
 }
@@ -244,6 +272,26 @@ function drawHeadgear(f, J, col, alpha, fac = f.viewGear(), g = ctx) {
       g.beginPath(); const k = at(-0.35, 1.65); g.arc(k.x, k.y, r * 0.35, 0, Math.PI * 2); g.stroke();
   }
 }
+// All that a body wears on its head
+function drawWorn(f, J, col, alpha, g) {
+  if (cfg.headgear) drawHeadgear(f, J, col, alpha, f.viewGear(), g);
+  if (f.king && f.alive) drawCrown(J, alpha, g);
+  if (f.boss && f.alive) drawHorns(J, alpha, g);
+}
+// The y of the highest point of a body's head as it is drawn, with what it wears, which a zoom keeps
+// on the screen (#1068). What it wears is drawn onto a stand-in for a context that only notes how high
+// it goes, so no height is written down beside the drawing for a change of it to leave behind. Lines
+// count without their width, as the head's circle does, and a curve by its control point, so the
+// horns of a tilted head count up to 3 more than they are. A drawing call the stand-in lacks throws.
+function headTop(f) {
+  let top = f.V.head.y - L.head;
+  const see = (x, y) => { top = Math.min(top, y); }, skip = () => {};
+  drawWorn(f, f.V, '', 1, {
+    beginPath: skip, closePath: skip, fill: skip, stroke: skip, moveTo: see, lineTo: see,
+    quadraticCurveTo(cx, cy, x, y) { see(cx, cy); see(x, y); }, arc: (x, y, r) => see(x, y - r)
+  });
+  return top;
+}
 const path = (...pts) => pathOn(ctx, ...pts);
 function pathOn(g, ...pts) {
   g.beginPath(); g.moveTo(pts[0].x, pts[0].y);
@@ -253,6 +301,15 @@ function pathOn(g, ...pts) {
 // A boss is drawn in heavier lines than the others (issue #936)
 const BOSS_LINE = 1.8;
 const LIMB_UPPER = 0.9, LIMB_LOWER = 0.72;
+// Adds a line from a to b, r to each side and with round ends, to the path as a shape to fill. Each
+// runs the same way round, so a fill of several that overlap covers them once.
+function lineShape(g, a, b, r) {
+  const t = Math.atan2(b.y - a.y, b.x - a.x) + Math.PI / 2;
+  g.moveTo(a.x + Math.cos(t) * r, a.y + Math.sin(t) * r);
+  g.arc(a.x, a.y, r, t, t + Math.PI); g.arc(b.x, b.y, r, t + Math.PI, t + Math.PI * 2);
+}
+// headFill false leaves the head an empty circle: what is in it is rubbed out, so g is then a canvas
+// of the body's own (asOne), never the screen
 function drawSkeleton(J, col, alpha, width, headFill, g = ctx) {
   g.strokeStyle = col; g.lineWidth = width; g.lineCap = 'round'; g.lineJoin = 'round';
   const glow = musicGlow(); if (glow) { g.shadowColor = col; g.shadowBlur = glowBlur(10 * glow); }
@@ -262,24 +319,36 @@ function drawSkeleton(J, col, alpha, width, headFill, g = ctx) {
     g.lineWidth = width * LIMB_UPPER; pathOn(g, a, b);
     g.lineWidth = width * LIMB_LOWER; pathOn(g, b, c);
   };
-  g.globalAlpha = alpha * 0.55;
-  limb(J.sh, J.eB, J.hB); limb(J.hip, J.kB, J.fB);
-  g.lineWidth = width;
+  // The back limbs are see-through on every body, so their parts are one fill: stroked apart, they
+  // showed through each other at the elbow and the knee (issue #1033)
+  const up = width * LIMB_UPPER / 2, low = width * LIMB_LOWER / 2;
+  g.globalAlpha = alpha * 0.55; g.fillStyle = col;
+  g.beginPath();
+  lineShape(g, J.sh, J.eB, up); lineShape(g, J.eB, J.hB, low); lineShape(g, J.hip, J.kB, up); lineShape(g, J.kB, J.fB, low);
+  g.fill();
   g.globalAlpha = alpha;
   pathOn(g, J.hip, J.sh, J.head);
   g.beginPath(); g.arc(J.head.x, J.head.y, L.head, 0, Math.PI * 2);
-  if (headFill) { g.fillStyle = headSky ? bg.dayNightAt(headSky, J.head.x, J.head.y) : headCol; g.fill(); }
+  if (headFill) { g.fillStyle = headFillAt(behind, J.head.x, J.head.y); g.fill(); }
+  else {
+    // Without the glow, which would rub out a ring around the head too
+    g.save(); g.shadowBlur = 0; g.globalCompositeOperation = 'destination-out'; g.fill(); g.restore();
+  }
   g.stroke();
   limb(J.hip, J.kF, J.fF); limb(J.sh, J.eF, J.hF);
   if (glow) g.shadowBlur = 0;
 }
 // Draws a body and what it wears, as paint(g, a) does, as one picture at alpha: a faded one, knocked out,
-// a shadow clone or in smoke, would show through itself stroke by stroke, dark at every joint, with the
-// neck in its head (asOne, issue #991). BODY_REACH: how far past its joints anything of it is drawn, the
+// a shadow clone, in smoke or an afterimage (#1033), would show through itself stroke by stroke, dark at
+// every joint, with the neck in its head (asOne, issue #991). BODY_REACH: how far past its joints anything of it is drawn, the
 // tails of a headband the farthest; with the music, its glow of up to glowBlur(10) past that (glowClip).
-const BODY_REACH = 23;
-function drawWhole(J, alpha, paint) {
-  const [x0, y0, x1, y1] = boundsOf(J), r = BODY_REACH + musicGlow() * 15 + 2;
+// IMAGE_REACH: the same of an afterimage, which wears nothing, so its head's circle: up to ten a fighter
+// are laid down, and each costs by its size.
+const BODY_REACH = 23, IMAGE_REACH = L.head + 2;
+// How far past the hand it is in an item held reaches: a corner of the hammer's head the farthest
+const HELD_REACH = 31;
+function drawWhole(J, alpha, paint, reach = BODY_REACH) {
+  const [x0, y0, x1, y1] = boundsOf(J), r = reach + musicGlow() * 15 + 2;
   asOne(alpha, x0 - r, y0 - r, x1 + r, y1 + r, paint);
 }
 // The box around a body's joints: its left, top, right and bottom
@@ -409,7 +478,7 @@ function drawFighter(f) {
   const J = f.V || f.W;
   if (!J || f.invis) return;
   const col = colorOf(f), heft = f.boss ? BOSS_LINE : 1;
-  for (const tr of f.trail) drawSkeleton(tr.p, col, tr.life * 0.3 * f.alpha, 2 * heft, false);
+  for (const tr of f.trail) drawWhole(tr.p, tr.life * 0.3 * f.alpha, (g, a) => drawSkeleton(tr.p, col, a, 2 * heft, false, g), IMAGE_REACH);
   // Speed lines streaming behind a dashing fighter; their places come from bgHash and the
   // fighter's clock, so a paused redraw draws the same lines
   if (f.dash > 0 && Math.abs(f.vx) > 300 && !cfg.reduceMotion) {
@@ -438,23 +507,24 @@ function drawFighter(f) {
   if (f.aura > 0 && f.alive) drawAura(f, col);
   if (f.move && f.move.type === 'clones' && f.md && f.md.clones) {
     // Shadow clones: faded copies in the fighter's pose; fac -1 mirrors one to face the other way.
-    // They wear the caster's head gear, faded as they are (issue #590)
+    // They wear the caster's head gear (issue #590) and hold what it holds (#1037), faded as they are
     for (const c of f.md.clones) {
       const C = {};
       for (const k of JOINTS) C[k] = { x: c.x + (J[k].x - f.x) * c.fac, y: J[k].y - c.alt };
       drawWhole(C, 0.5 * c.a, (g, a) => {
         drawSkeleton(C, col, a, 3 * heft, true, g);
         if (cfg.headgear) drawHeadgear(f, C, col, a, f.viewGear() * c.fac, g);
-      });
+        g.save(); g.translate(c.x - f.x * c.fac, -c.alt); g.scale(c.fac, 1);
+        drawHeld(f, a, g);
+        g.restore();
+      }, f.held ? HELD_REACH : BODY_REACH);
     }
   }
   const base = (f.alive ? 1 : 0.5) * f.alpha;
   const frozen = f.state === 'frozen';
   drawWhole(J, base, (g, a) => {
     drawSkeleton(J, f.flash > 0 ? ink('#ffffff') : frozen ? ink(ELEMENT.ice) : col, a, 3.2 * heft, true, g);
-    if (cfg.headgear) drawHeadgear(f, J, col, a, f.viewGear(), g);
-    if (f.king && f.alive) drawCrown(J, a, g);
-    if (f.boss && f.alive) drawHorns(J, a, g);
+    drawWorn(f, J, col, a, g);
   });
   if (frozen) {
     // A block of ice around the body, its outline as readable as the body on any backdrop (#748)
@@ -606,12 +676,18 @@ function fx_mark(o) {
   ctx.globalAlpha = 0.15 * p; ctx.fillStyle = col; ctx.fill();
 }
 function fx_bolt(o, u) {
+  // A glow as pale as this one stays near a light Plain Background color, inked into it or not. Where the
+  // bolt's color does not stand 3:1 there, it is painted over it instead in one that does, as a shuriken is
+  // (solidShot), at the alpha it has faded to 0.02 s in (issue #1040)
+  const col = ink(o.col, 0.92), solid = col !== o.col;
   let x1 = -Infinity, y1 = -Infinity;
   for (const [x, y] of o.pts) { x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
-  ctx.save(); glowClip(x1, y1, 4, 18); ctx.globalCompositeOperation = glowOpFor(o.col); ctx.lineJoin = 'round';
-  ctx.shadowColor = o.col; ctx.shadowBlur = glowBlur(18);
-  for (const [w, col, a] of [[7, o.col, 0.5], [2.5, glowCore(o.col), 1]]) {
-    ctx.globalAlpha = a * (1 - u); ctx.strokeStyle = col; ctx.lineWidth = w;
+  ctx.save();
+  glowClip(x1, y1, 4, 18);
+  ctx.globalCompositeOperation = solid ? 'source-over' : glowOpFor(col); ctx.lineJoin = 'round';
+  ctx.shadowColor = col; ctx.shadowBlur = glowBlur(18);
+  for (const [w, paint, a] of [[7, col, 0.5], [2.5, solid ? col : glowCore(col), 1]]) {
+    ctx.globalAlpha = a * (1 - u); ctx.strokeStyle = paint; ctx.lineWidth = w;
     ctx.beginPath(); ctx.moveTo(o.pts[0][0], o.pts[0][1]);
     for (let i = 1; i < o.pts.length; i++) ctx.lineTo(o.pts[i][0], o.pts[i][1]);
     ctx.stroke();
@@ -681,8 +757,7 @@ function drawFx(o, layer) {
   if (type.layer === layer) type.draw(o, o.t / o.dur);
   ctx.globalAlpha = 1;
 }
-let headCol = cfg.bg;      // This frame's head fill, set by render()
-let headSky = null;        // This frame's Day and night sky stops, or null under any other theme
+let behind = [];           // This frame's scenes (shownScenes), whose colors fill the heads; set by drawScene()
 function render() {
   if (replay.phase === 'play' && replay.buf.length) renderReplay();
   else drawScene();
@@ -699,9 +774,8 @@ function drawScene() {
   const sk = cfg.reduceMotion || paused ? 0 : shake * SH / 1080;
   const ox = sk ? shakeRand(-sk, sk) : 0, oy = sk ? shakeRand(-sk, sk) : 0;
   if (shownTheme() !== 'plain') drawBackground(ox, oy);
-  else if (bg.canvas) dropBackground();   // Back to Plain
-  headCol = bg.headFill(shownTheme(), bg.now());
-  headSky = shownTheme() === 'daynight' ? bg.SKY[bg.skyPhase(bg.now())] : null;
+  else dropBackground();   // Back to Plain
+  behind = shownScenes();
   ctx.setTransform(dpr * S, 0, 0, dpr * S, ox * dpr, oy * dpr);
   setView({ z: 1, x: ox, y: oy });
   slowmoView(ox, oy);
@@ -796,6 +870,6 @@ function drawScene() {
 }
 
 export {
-  glowBlur, colorOf, parseNames, nameOf, labelOf, TEXT_MIN, gearOf, path, glowCore, ink, woodEdge, lineInk, lineClear,
-  lineText, clearer, stepTag, render, drawScene
+  glowBlur, colorOf, parseNames, nameOf, labelOf, TEXT_MIN, gearOf, path, pathOn, glowCore, ink, woodEdge, lineInk, lineClear,
+  lineText, clearer, stepTag, headTop, render, drawScene
 };

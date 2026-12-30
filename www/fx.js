@@ -1,5 +1,5 @@
 // Effects: sparks, cracks, impacts, clashes, dust and debris (issue #620)
-import { clamp, fxRand, mid } from './util.js';
+import { clamp, sgn, fxRand, mid } from './util.js';
 import { ELEMENT } from './moves.js';
 import { groundY, sparks, fx, shake, setShake, hitStop, stats } from './world.js';
 import { chipLand, crackRoom } from './platforms.js';
@@ -57,8 +57,8 @@ function impact(x, y, big) {
 function clash(a, b, Ha, Hb) {
   const M = mid(Ha, Hb);
   for (const f of [a, b]) {
-    f.hitDone = true; f.chain = null; f.combo = 0; f.clearMove();
-    f.setState('hit'); f.dur = CLASH_STAGGER; f.vx = -f.facing * 220;
+    f.hitDone = true; f.stagger(CLASH_STAGGER, 220);
+    f.rest();   // Each its own wait, or they would walk back in alike and clash again (#1067)
     if (!f.aloft()) dust(f.x, groundY(f.z) - f.alt, 3, -f.facing, 0.8);
   }
   addFx({ type: 'ring', x: M.x, y: M.y, r0: 4, r1: 46, dur: 0.3, w: 3 });
@@ -126,8 +126,15 @@ function quake(x, y, r, fy = y) {
   setShake(Math.max(shake, 10));
 }
 
+// The speeds a blast (a click, a bomb) throws a body at whose middle is dx, dy from it, at a distance d
+// under its radius R: away from it, harder the closer it is
+function blastThrow(dx, dy, d, R) {
+  const k = 1 - d / R, uy = d ? dy / d : 0;
+  return { vx: sgn(dx) * (260 + 540 * k), va: (220 + 480 * k) * Math.max(0.5 - uy, 0.3) };
+}
+
 export {
   spawnSparks, shatterIce, addFx, crack, impact, clash, CLASH_DIST, PARRY_CHANCE, PARRY_STAGGER,
   RING_VA, BELT_THROW, MEET_CHANCE, slideDrag, reelSlide, STANDOFF_RATE,
-  STANDOFF_DZ, RUSH_SPEED, puff, dust, debris, DEBRIS_G, quake
+  STANDOFF_DZ, RUSH_SPEED, puff, dust, debris, DEBRIS_G, quake, blastThrow
 };

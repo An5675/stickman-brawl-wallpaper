@@ -3,24 +3,27 @@ import { cfg } from './config.js';
 import { rand } from './util.js';
 import { MOVES, SPECIALS } from './moves.js';
 import { worldW, groundY, isEnemy, fighters } from './world.js';
-import { platformAlt } from './platforms.js';
+import { FLOOR, platformAlt, span } from './platforms.js';
 import { reachable } from './reach.js';
 import { musicSpecial } from './music.js';
 import { ruleTarget } from './rounds.js';
 
 // ---------- Signature styles (issue #741) ----------
 // With the setting on, each fighter has a main style (f.main), one of those that are on, whose
-// moves it picks more often: together they weigh SIGNATURE in pickMove, about as much as the
-// moves of every other style, whether the style has two moves or eight. The other styles keep
-// their weights, so a fighter still has a move at any distance. The specials do far more damage
-// than the rest, so as a main style they weigh less, or their fighters win twice as often (#793):
-// hardly more than without the setting (33.6), which still makes them about 0.40 of their own
-// fighter's moves and 0.27 of another's, whose own main style crowds them out.
-const SIGNATURE = 90, SIGNATURE_SUPER = 36;
+// moves it picks more often: together they weigh SIGNATURE[style] in pickMove, whether the style has
+// two moves or eight. The other styles keep their weights, so a fighter still has a move at any distance.
+// One weight a style, tuned so that each wins about as many rounds (#1013; scripts/balance.mjs counts
+// them). What a main style crowds out are mostly the specials, the strongest moves (33.6 of all the
+// weights of about 117): the more a strike style weighs, the less its fighter wins, and the more
+// Specials weigh, the more. Judo, Wrestling, Magic and Ninjutsu win about as much at any weight here.
+// Lower still, the strikes would no longer mark their fighter (#741), nor would Specials, which weigh
+// less than without the setting: their own fighter still picks them more, 0.35 of its moves to 0.28,
+// since every other fighter's main style crowds them out.
+const SIGNATURE = { boxing: 60, muaythai: 55, taekwondo: 60, judo: 110, wrestling: 120, sumo: 65, capoeira: 60, super: 26, magic: 60, ninjutsu: 80 };
 const signatureK = {};   // By style: how many times its moves' own weights that is
 for (const m of MOVES) signatureK[m.style] = (signatureK[m.style] || 0) + m.w;
 for (const m of SPECIALS) signatureK[m.style] = (signatureK[m.style] || 0) + m.w * 1.6;
-for (const s in signatureK) signatureK[s] = (s === 'super' ? SIGNATURE_SUPER : SIGNATURE) / signatureK[s];
+for (const s in signatureK) signatureK[s] = SIGNATURE[s] / signatureK[s];
 // Of the moves f may make, those of its main style, or all of them when none is
 function favored(f, moves) {
   const own = f.main ? moves.filter(m => m.style === f.main) : [];
@@ -31,7 +34,7 @@ function pickTarget(me) {
   const forced = ruleTarget(me); if (forced !== undefined) return forced;
   let best = null, bs = Infinity;
   for (const e of fighters) {
-    if (!e.alive || !isEnemy(me, e)) continue;
+    if (!e.alive || !isEnemy(me, e) || e.state === 'grabbed') continue;   // Nobody goes for one the pointer holds (#1063)
     // Opponents already targeted by many fighters score lower, so big crowds split into several fights instead of one pile.
     let crowd = 0;
     for (const o of fighters) if (o !== me && o.alive && o.target === e) crowd++;
@@ -40,6 +43,15 @@ function pickTarget(me) {
     if (s < bs) { bs = s; best = e; }
   }
   return best;
+}
+// Those who go for f, just up from the floor, let it act first: they waited for it to stand, so they were
+// long ready, and struck in that very step, time after time (#1066). Longer than most of its own waits
+// then (0.2 to 0.6 s). Nobody waits for a boss or a king: everyone goes for it, so they would all stop at
+// once, and its health is tuned for a crowd that keeps pressing it (#1088)
+const RISE_WAIT = 0.5;
+function letAct(f) {
+  if (f.boss || f.king) return;
+  for (const o of fighters) if (o.target === f) o.cool = Math.max(o.cool, RISE_WAIT);
 }
 // The target's altitude seen from me's depth: its height above the surface it stands on or
 // would land on, plus that surface's altitude at me's depth. A ledge top is at one screen height
@@ -72,8 +84,11 @@ function pickMove(me, t, dist) {
       items.push([m, m.w]);
     }
   }
-  // Every style turned off: fight with all the martial-arts moves rather than stand still (see README)
-  if (!items.length) for (const m of MOVES) items.push([m, m.w]);
+  // Every style turned off, or no move of those on has room between the walls, as with Magic alone in
+  // a very narrow world, where the shortest spell needs more distance than there is (#1039): fight
+  // with all the martial-arts moves rather than stand still (see README)
+  const [x0, x1] = span(FLOOR), room = m => cfg.styles[m.style] && !m.reactive && m.range[0] <= x1 - x0;
+  if (!items.length || !(MOVES.some(room) || SPECIALS.some(room))) items = MOVES.map(m => [m, m.w]);
   if (me.main) for (const it of items) if (it[0].style === me.main) it[1] *= signatureK[me.main];
   // Given a distance, only the moves that reach it, when any of them does
   if (dist !== undefined) {
@@ -85,4 +100,4 @@ function pickMove(me, t, dist) {
   return items[items.length - 1][0];
 }
 
-export { pickTarget, altSeen, pickMove, favored };
+export { pickTarget, letAct, altSeen, pickMove, favored };

@@ -1,5 +1,5 @@
 // Rounds: the round's state, the score board, round rules and the tournament (issue #620)
-import { cfg, teamCount, onSides, SEED } from './config.js';
+import { cfg, teamCount, SEED } from './config.js';
 import { clamp, mulberry, setFightRand, rand, pick } from './util.js';
 import { L, GUARD, lerpPose, VICTORY } from './skeleton.js';
 import {
@@ -15,6 +15,7 @@ import { layoutProps } from './props.js';
 import { pickWeather } from './weather.js';
 import { colorOf, ink, labelOf, TEXT_MIN, lineClear, lineText } from './render.js';
 import { replay, replayClear, startReplay, replayTagLeft } from './replay.js';
+import { pickScene } from './background.js';
 
 let roundNo = 0;   // Rounds started, which seeds each round's fightRand with SEED
 let roundOver = false, roundTimer = 0, roundWinner = null;   // null: a draw
@@ -147,9 +148,10 @@ function dealTeams(teams) {
   // team, so that no team is larger more often (issue #996)
   const n = fighters.length, sides = Math.min(teams, n), first = n % sides ? (roundNo - 1) % sides : 0;
   // Of three or four teams the larger ones have the ends of the row below, the best places, so who is
-  // in them is drawn anew each round (issue #998)
+  // in them is drawn anew each round (issue #998). So is who plays with whom where the fighters have main
+  // styles, which are not equally strong: the same teams every round let one win all session (issue #1015)
   const row = fighters.slice();
-  if (teams > 2 && n % sides) shuffle(row);
+  if (dealt.length || (teams > 2 && n % sides)) shuffle(row);
   const styleAt = f => row.findIndex(o => o.main === f.main);
   const order = row.slice().sort((a, b) => styleAt(a) - styleAt(b));
   for (const [i, f] of order.entries()) f.team = (i + first) % sides;
@@ -174,12 +176,38 @@ function dealTeams(teams) {
     f.facing = i % 2 ? -1 : 1;
   }
 }
+// ---------- The rule of the round (issue #1030) ----------
+// What the fight reads, never cfg.rules: with Random the two differ. Random holds each rule for a stretch
+// of rounds, long enough to show what it is: Survival needs a round before it, and a Tournament its
+// champion. Only decided rounds count, so a time-out plays its round again.
+const STRETCH = { normal: 2, king: 2, boss: 2, ladder: 2, survival: 3, tournament: Infinity };
+let rule, roundsLeft;   // roundsLeft: of the stretch, this one included; 0 with any choice but Random
+// Sets the rule of the round about to start, while roundOver, fighters and tourney still tell of the one
+// before. Returns whether Random begins a stretch. Any other choice draws no random number, so the fight
+// a seed gives with it is the same as without Random
+function pickRule() {
+  if (cfg.rules !== 'random') { rule = cfg.rules; roundsLeft = 0; return false; }
+  if (roundOver) roundsLeft--;
+  // The others are free-for-all rules, and play as Normal in teams
+  const fits = teamCount() ? ['normal', 'survival'] : Object.keys(STRETCH);
+  if (roundsLeft > 0 && fits.includes(rule) && (tourney?.champion ?? null) === null) return false;
+  // Never the rule just played. The round that stood behind the settings of a start was not: no step gave
+  // its fighters joints. roundTime does not tell, as each blow sets it to 0, the last one too (#1064)
+  const played = roundOver || fighters.some(f => f.W);
+  rule = pick(fits.filter(r => r !== rule || !played));
+  roundsLeft = STRETCH[rule];
+  return true;
+}
+// Whether the fighters are on sides (f.team) rather than everyone for itself: in teams, and in a
+// Boss round of a free-for-all, one against all the others (issue #936)
+const onSides = () => teamCount() > 0 || rule === 'boss';
 // decided: the round before ended with a winner or a draw and its banner ran out. Any other
 // new round (a time-out, a reset from the settings panel, the first) restores everyone.
 function newRound(decided = false) {
   // Each round starts its own sequence, so a round plays the same from its seed however long
   // the banner before it ran, in steps, at this refresh rate and Speed (#619)
   setFightRand(mulberry((SEED ^ Math.imul(++roundNo, 0x9E3779B1)) >>> 0));
+  const fresh = pickRule();
   const prev = fighters;
   setFighters([]); sparks.length = 0; fx.length = 0; shots.length = 0;
   clearItems();
@@ -205,10 +233,11 @@ function newRound(decided = false) {
   }
   dealStyles();
   if (teams) dealTeams(teams);
-  applyRoundRules(prev, decided);
+  applyRoundRules(prev, decided, fresh);
   pickDrifts();    // Which ledges drift this round (#625)
   layoutProps();   // Broken props come back (#625)
   pickWeather();
+  pickScene(roundNo);   // From the round's number, not its random numbers (#1031)
 }
 // The win banner is built from the winner each frame, so a name, Unique colors or Line color
 // changed while it shows is seen at once, as on the name tags and the score (issue #391)
@@ -226,7 +255,7 @@ function winSound() { sfx('win', worldW / 2); }
 // real: the real time that has passed, which the win banner counts down, like the slow-motion
 // finish, so it shows for 4.5 s at any Speed (issue #472), and the round time-out counts up, so
 // a stalled round ends after 150 real seconds at any Speed (issue #533). Every hit that takes
-// health restarts it (loseHp in fighter.js), so a round fought to its end is never cut short,
+// health restarts it (loseHp in hits.js), so a round fought to its end is never cut short,
 // however long it takes at a low Speed (issue #744). frame() counts the
 // time-out itself and passes real for the banner after the steps; a test or a call without
 // it counts game time as real.
@@ -268,7 +297,7 @@ function checkRound(dt, real = dt) {
 // Round rules (issue #89). Normal changes nothing. King: one fighter a round has a crown
 // and health by the number it faces (issue #967), and everyone else targets it first. Ladder: two fighters fight at a time
 // while the rest wait at the sides cheering; the winner stays and the next steps in. Survival:
-// a round's winners keep their health into the next round, unless below 15%. Tournament: a
+// a round's winners keep their health into the next round, unless below 15% (carryHealth). Tournament: a
 // single-elimination bracket, one match a round (see tourneyNew). Boss: one fighter against all the
 // others (issue #936). King, Boss, Ladder and Tournament are free-for-all rules: in teams mode they
 // behave like Normal.
@@ -281,39 +310,51 @@ const KING_HP = 315, KING_HP_LESS = 960;
 // A boss's health against one other fighter, and what each one more adds to its health and to how
 // hard it hits, less for each as the crowd grows (crowd ** BOSS_CROWD). Found by simulation, so that it
 // wins about half of its rounds against 1 to 15 others: against one, 70 health is made up for by its
-// pace and by the hits it shrugs off (BOSS_PACE and BOSS_POISE in fighter.js). That holds with every style
+// pace and by the hits it shrugs off (BOSS_PACE in fighter.js, BOSS_POISE in hits.js). That holds with every style
 // on; with only martial arts, say, it would win nearly every round, so each round it wins in a row
 // (bossWins) leaves it BOSS_WEAR of its strength, until the others can take it down (issue #949).
 const BOSS_HP = 70, BOSS_HP_MORE = 150, BOSS_MIGHT_MORE = 1, BOSS_CROWD = 0.86, BOSS_WEAR = 0.8;
-function applyRoundRules(prev, decided) {
-  ladderQueue = [];
-  if (cfg.rules !== 'tournament' || teamCount()) tourney = null;
-  if (cfg.rules === 'survival' && decided && prev.length === fighters.length) {
-    for (const o of prev) {
-      const r = o.hp / o.maxHp;
-      if (o.alive && r >= 0.15) fighters[o.id].hp = Math.min(1, r) * fighters[o.id].maxHp;
-    }
+// Survival's health from the round before (prev). In teams the fighters may have changed color, and
+// the wounds stay with the color that won, which is the winner a viewer sees (issue #1016): a fighter
+// still in it keeps its own, and those new to it take over the others' (or, for want of anyone new, a
+// mate back at full health does). A team smaller than before may have no room for the last of them. In
+// free-for-all everyone is in team 0, so each keeps its own
+function carryHealth(prev) {
+  const wounded = prev.filter(o => o.alive && o.hp / o.maxHp >= 0.15);
+  const moved = ({ id }) => prev[id].team !== fighters[id].team;
+  const heirs = fighters.filter(f => f.team === wounded[0]?.team).sort((a, b) => moved(b) - moved(a));
+  for (const o of wounded.sort((a, b) => moved(a) - moved(b))) {
+    const own = heirs.indexOf(fighters[o.id]), [f] = heirs.splice(Math.max(own, 0), 1);
+    if (f) f.hp = o.hp / o.maxHp * f.maxHp;
   }
+}
+// fresh: Random begins a stretch of the rule, which takes over nothing from the rounds before
+function applyRoundRules(prev, decided, fresh) {
+  ladderQueue = [];
+  if (rule !== 'tournament' || teamCount()) tourney = null;
+  if (rule === 'survival' && decided && !fresh && prev.length === fighters.length) carryHealth(prev);
   if (teamCount()) return;
-  if (cfg.rules === 'king') {
+  if (rule === 'king') {
     // A new king each round where there is a choice
     const k = pick(fighters.filter(f => f.id !== lastKing));
     k.king = true; k.maxHp = k.hp = KING_HP - KING_HP_LESS / fighters.length ** 2; lastKing = k.id;
-  } else if (cfg.rules === 'boss') {
-    // The one who won the last Boss round (checkRound), so a boss that wins stays; a round cut short keeps its boss
-    if (!fighters[bossId]) bossWins = 0;
-    const b = fighters[bossId] ?? pick(fighters), crowd = (fighters.length - 2) ** BOSS_CROWD, wear = BOSS_WEAR ** bossWins;
+  } else if (rule === 'boss') {
+    // The one who won the last Boss round (checkRound), so a boss that wins stays; a round cut short keeps its boss.
+    // A stretch of Random's begins with anyone but the winner of the one before
+    const stays = fresh ? undefined : fighters[bossId];
+    if (!stays) bossWins = 0;
+    const b = stays ?? pick(fighters.filter(f => f.id !== bossId)), crowd = (fighters.length - 2) ** BOSS_CROWD, wear = BOSS_WEAR ** bossWins;
     b.boss = true; bossId = b.id;
     b.maxHp = b.hp = (BOSS_HP + BOSS_HP_MORE * crowd) * wear; b.might = 1 + BOSS_MIGHT_MORE * crowd * wear;
     for (const f of fighters) f.team = f === b ? 0 : 1;
-  } else if (cfg.rules === 'ladder') {
+  } else if (rule === 'ladder') {
     const order = shuffle(fighters.slice()), [a, b] = order;
     a.x = worldW * 0.4; b.x = worldW * 0.6; a.facing = 1; b.facing = -1;
     // The rest wait at the sides, alternating left and right, facing the middle
     const rest = order.slice(2);
     for (const f of rest) { f.setState('wait'); ladderQueue.push(f); }
     layoutWaiting(rest.filter((f, j) => j % 2 === 0), rest.filter((f, j) => j % 2));
-  } else if (cfg.rules === 'tournament') {
+  } else if (rule === 'tournament') {
     // A new tournament for a new Fighters count (the numbers in the bracket mean other fighters
     // then) and after a champion; any other new round plays the next match, or the one a draw,
     // a time-out or a settings change cut short again
@@ -449,11 +490,11 @@ function layoutWaiting(left, right) {
 // Who a fighter must target under the round rules, or undefined to pick as usual
 function ruleTarget(me) {
   if (teamCount()) return undefined;
-  if (cfg.rules === 'king') {
-    const k = fighters.find(f => f.king && f.alive);
+  if (rule === 'king') {
+    const k = fighters.find(f => f.king && f.alive && f.state !== 'grabbed');   // Held by the pointer, it is out of reach (#1063)
     return k && k !== me ? k : undefined;
   }
-  if (cfg.rules === 'ladder' || cfg.rules === 'tournament') return fighters.find(f => f !== me && f.alive && f.state !== 'wait') ?? null;
+  if (rule === 'ladder' || rule === 'tournament') return fighters.find(f => f !== me && f.alive && f.state !== 'wait' && f.state !== 'grabbed') ?? null;
   return undefined;
 }
 // Ladder: waiting fighters cheer, and the next steps in whenever fewer than two are fighting
@@ -517,5 +558,5 @@ function drawHorns(J, alpha, g) {
 export {
   roundOver, roundTimer, roundTime, setRoundTime, score, fitFont, drawScore, newRound, winnerText,
   winnerColor, winSound, checkRound, dealStyles, ladderQueue, tourney, bracketBox, drawBracket, layoutWaiting,
-  ruleTarget, roundRulesStep, drawCrown, drawHorns
+  ruleTarget, roundRulesStep, drawCrown, drawHorns, onSides
 };

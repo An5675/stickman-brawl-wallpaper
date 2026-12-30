@@ -4,7 +4,7 @@ import { clamp, approach, sgn, fxRand, rand } from './util.js';
 import { L } from './skeleton.js';
 import { WOOD } from './moves.js';
 import { ctx, worldW, DEPTH, groundY, fighters, stats } from './world.js';
-import { FLOOR, isFloor, surfaceOf, surfaceUnder, topY, span, fits, placeOn, chipLand, ledges } from './platforms.js';
+import { FLOOR, isFloor, surfaceOf, surfaceUnder, topY, span, fits, placeOn, ledgeBetween, chipLand, ledges } from './platforms.js';
 import { spawnSparks, addFx, dust, debris } from './fx.js';
 import { sfx } from './sound.js';
 import { items, itemHalf } from './items.js';
@@ -30,8 +30,8 @@ const PROP_STAND = PROP_D + 7;    // How near in depth to a prop's middle a stan
 const PROP_PUSH = 180;            // How fast, in depth, a fighter inside a prop is moved out
 const PROP_SIZE = { crate: { w: 30, h: 28 }, barrel: { w: 24, h: 32 } };
 const PROP_DARK = '#5a3d22';      // The lines on the wood and, where woodEdge keeps it, the outline; the substitution's log has the same
-// States a body breaks a prop in: held by the hip, falling, lying, getting up, knocked out
-const BREAKING = new Set(['launched', 'splat', 'thrown', 'fall', 'down', 'getup', 'ko']);
+// States a body breaks a prop in: held by the hip or by the pointer, falling, lying, getting up, knocked out
+const BREAKING = new Set(['launched', 'splat', 'thrown', 'grabbed', 'fall', 'down', 'getup', 'ko']);
 // How far from a body that would break it a prop is laid out or slid to, so the body's next step,
 // a lying body breathing or a ragdoll settling, does not reach into it (#677)
 const PROP_CLEAR = 12;
@@ -130,6 +130,12 @@ function breakProp(p, dir) {
   dust(p.x, base, 5, 0, 0.8);
   sfx('boom', p.x, 0.5);
   stats.props = (stats.props || 0) + 1;
+}
+// A blast at x, y and depth z breaks every prop whose middle its reach R (radius, depth) takes in, with no
+// ledge between (#1042)
+function breakPropsNear(x, y, z, R) {
+  for (const p of props.filter(p => Math.abs(p.z - z) <= R.depth && Math.hypot(p.x - x, propBase(p) - p.h / 2 - y) < R.radius &&
+    !ledgeBetween({ x, y }, { x: p.x, y: propBase(p) }))) breakProp(p, sgn(p.x - x));
 }
 // A hit of dmg on prop p (it has 2): a crack, or the break
 function hitProp(p, dmg, dir) {
@@ -259,6 +265,6 @@ function drawProp(p) {
 }
 
 export {
-  props, PROP_DARK, propsLaid, layoutProps, placeProps, breakProp, hitProp, propOnPath, standClear,
+  props, PROP_DARK, propsLaid, layoutProps, placeProps, breakProp, breakPropsNear, hitProp, propOnPath, standClear,
   avoidProps, bodiesBreakProps, clearOfProps, moveClear, drawProp
 };

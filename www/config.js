@@ -11,7 +11,7 @@ const cfg = {
   colorful: true,
   showScore: false,    // running score board at the top center (#728)
   bg: '#111318',
-  bgTheme: 'plain',     // 'plain' | 'dojo' | 'rooftop' | 'comic' | 'daynight' | 'arena' | 'picture'
+  bgTheme: 'plain',     // 'plain' | 'dojo' | 'rooftop' | 'comic' | 'daynight' | 'arena' | 'picture' | 'random'
   picture: '',          // the Picture background's file, as Wallpaper Engine names it; '' for none
   pictureLight: 1,      // 0 to 1, a share of the lightest its veil lets it be
   line: '#ececec',
@@ -26,8 +26,9 @@ const cfg = {
   audio: false,         // React to music (Wallpaper Engine's audio listener)
   audioStrength: 0.5,   // 0 to 1
   clickBlast: false,    // a click on the wallpaper launches the fighters near it
+  dragThrow: false,     // a press on a fighter picks it up, to be dragged and thrown
   signature: false,     // Signature styles: each fighter has a main style it picks more often
-  rules: 'normal',      // Round rules: 'normal' | 'king' | 'boss' | 'ladder' | 'survival' | 'tournament'
+  rules: 'normal',      // Round rules: 'normal' | 'king' | 'boss' | 'ladder' | 'survival' | 'tournament' | 'random'
   platforms: false,     // floating platforms, off by default
   moving: false,        // Moving platforms: some floating ledges drift, off by default
   props: false,         // breakable crates and barrels, off by default
@@ -38,9 +39,6 @@ const cfg = {
 // The teams each mode of Mode has (issue #742); free-for-all has none
 const TEAM_MODES = new Map([['teams', 2], ['teams3', 3], ['teams4', 4]]);
 const teamCount = () => TEAM_MODES.get(cfg.mode) ?? 0;
-// Whether the fighters are on sides (f.team) rather than everyone for itself: in teams, and in a
-// Boss round of a free-for-all, one against all the others (issue #936)
-const onSides = () => teamCount() > 0 || cfg.rules === 'boss';
 
 // Query string, for a plain browser: numbers are clamped to the settings panel's ranges,
 // switches take 1/true/on/yes or 0/false/off/no, and any other value keeps the default.
@@ -68,4 +66,4 @@ cfg.volume = qNum('volume', 0, 100, cfg.volume * 100) / 100;
 const qSeed = (q.get('seed') ?? '').trim();
 const SEED = /^\d{1,10}$/.test(qSeed) && Number(qSeed) <= 0xFFFFFFFF ? Number(qSeed) : (Date.now() ^ Math.floor(performance.now() * 1000)) >>> 0;
 
-export { cfg, teamCount, onSides, SEED };
+export { cfg, teamCount, SEED };

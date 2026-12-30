@@ -1,7 +1,7 @@
 // Surfaces: the floor, the walls and the floating platforms, moving ones included (issue #620)
 import { cfg } from './config.js';
 import { clamp, rand } from './util.js';
-import { L } from './skeleton.js';
+import { L, DOWN, fk } from './skeleton.js';
 import { ctx, worldW, floorTop, G, groundY, FIG_TOP, fighters, fx } from './world.js';
 import { DEBRIS_G } from './fx.js';
 import { items } from './items.js';
@@ -25,7 +25,8 @@ import { lineInk } from './render.js';
 // middle one is left out when it does not. add() keeps a ledge at least 25 above the back of the
 // floor, a margin no figure size from 50 to 200% comes down to. The middle one also needs a world
 // at least 700 wide, so a narrow world has only the two side ledges, whether a large figure size
-// or the screen's shape (5:4, portrait) makes it narrow.
+// or the screen's shape (5:4, portrait) makes it narrow. A world under about 122 wide has none: its
+// side ledges would end too near the wall for a body to lean there (#1038).
 const WALL = 14;                 // How close to a side wall a fighter's x comes
 const FLOOR = { floor: true };   // The floor, as a surface
 const isFloor = s => !s || s.floor;
@@ -40,7 +41,9 @@ function layoutPlatforms() {
     // bx0, bx1, by: where the ledge is laid out; ox, oy: how far it has drifted from there (#625); was: its top before the step (#820)
     const add = (a, b, y) => { if (y >= FIG_TOP && y <= floorTop - 25) platforms.push({ x0: worldW * a, x1: worldW * b, y, bx0: worldW * a, bx1: worldW * b, by: y, was: y, ox: 0, oy: 0, drift: null }); };
     const low = Math.max(FIG_TOP, floorTop - 60);
-    add(0.1, 0.32, low); add(0.68, 0.9, low);
+    // Left out where a body at its inner end that leans to the wall, in a throw say, would have its
+    // whole head past the wall: a ledge nobody can bend on is no place to fight (#1038)
+    if (worldW * 0.32 >= L.torso + L.neck) { add(0.1, 0.32, low); add(0.68, 0.9, low); }
     if (worldW >= 700) add(0.4, 0.6, floorTop - 125);
   }
   // A drifting ledge drifts on over the new layout, from where its drift has it now, and one that
@@ -126,6 +129,15 @@ function topY(s, z) {
 function platformAlt(x, z, feet) {
   return groundY(z) - topY(surfaceUnder(x, z, feet), z);
 }
+// The same for a body held by its hip, tumbling or dragged. A ledge shorter than the lying hip is from
+// the feet (a side ledge at large figure sizes on a portrait screen) does not catch it: lying on it, the
+// body slides off an end at once (offLedge, #633), and with a side wall beside the other end that took
+// the hip across the whole ledge in one step, past a body length (#625). It falls past to the floor instead.
+function catchAlt(x, z, feet) {
+  const base = platformAlt(x, z, feet);
+  if (base > 0) { const [a, b] = span(surfaceUnder(x, z, feet)); if (b - a < -fk(DOWN).hip.y) return 0; }
+  return base;
+}
 // Whether b is in the air: above the floor or, with ledges, above the top it would stand on
 function inAir(b) {
   return platforms.length ? b.alt > platformAlt(b.x, b.z, groundY(b.z) - b.alt) + 0.5 : b.alt > 0;
@@ -185,6 +197,16 @@ function firstHitDown(A, B, m = 0, flying = false) {
     if (x >= p.x0 - m && x <= p.x1 + m && t < bt) { bt = t; best = { x, y: p.y }; }
   }
   return best;
+}
+// Whether a ledge lies between A and B, two points (x, y) on the screen at the feet of a thing or a body: one stands
+// on it or is over it, the other is under it, and the line between them passes through it, not past its ends
+function ledgeBetween(A, B) {
+  const [hi, lo] = A.y < B.y ? [A, B] : [B, A];
+  return platforms.some(p => {
+    if (hi.y > p.y + 0.5 || lo.y <= p.y + 0.5) return false;
+    const x = hi.x + (lo.x - hi.x) * Math.max(0, (p.y - hi.y) / (lo.y - hi.y));
+    return x >= p.x0 && x <= p.x1;
+  });
 }
 // When a chip flung from x, y lands: y + vy t + G t^2 = h at the later root, on the first platform
 // top it comes down onto with its x (kept inside the walls, as drawn) over that platform, or else
@@ -315,9 +337,10 @@ function ragCorners(r) {
       if (Math.abs(end) < up) { const m = clamp(end, -1, 1); for (const o of [U, D]) { o.x += m; o.px += m; } }
       else { const m = Math.min(up, 1); D.y -= m; D.py -= m; }
     }
+    // By where the step found it: the floor's friction moves px of a foot lying on it (#1079)
     if (on) for (const k in P) {
       const o = P[k];
-      if (inside(o) && o.y > top + 0.5 && (o.px <= q.x0 || o.px >= q.x1)) out(o);
+      if (inside(o) && o.y > top + 0.5 && (o.sx <= q.x0 || o.sx >= q.x1)) out(o);
     }
     // A body that rose up through the platform and came to rest on the top can leave a knee, a
     // foot or its hip under it, which ragPlatform never lands, as they did not come down onto the
@@ -506,16 +529,20 @@ function driftLedges(dt) {
 }
 // Moves ledge p by dx, dy and whatever is on its top with it. A ragdoll lying across its end
 // down to the floor is not carried whole: it simulates again, to slide or fall as the ledge goes.
+// The end takes along each point of it that hangs past the end and that the ledge would come out over:
+// ragCorners puts out only a point that moves in under the ledge, so a leg was left under it (#1079).
 function carryLedge(p, dx, dy) {
   const on = (x, y, r) => x >= p.x0 && x <= p.x1 && Math.abs(y - (p.y - r)) <= 1;
-  const riders = [], rags = [];
+  const riders = [], rags = [], hung = [];
   for (const f of fighters) {
     if (f.state === 'wait') continue;
     if (f.rag) {
       const P = f.rag.pts, line = k => (k === 'head' ? L.head : 1.5);
       if (!Object.keys(P).some(k => on(P[k].x, P[k].y, line(k)))) continue;
-      if (Object.keys(P).some(k => P[k].y >= groundY(f.z) - line(k) - 2)) f.rag.age = Math.min(f.rag.age, 3.5);
-      else rags.push(f.rag);
+      if (Object.keys(P).some(k => P[k].y >= groundY(f.z) - line(k) - 2)) {
+        f.rag.age = Math.min(f.rag.age, 3.5);
+        hung.push(...Object.values(P).filter(o => o.y > p.y && (o.x <= p.x0 || o.x >= p.x1)));
+      } else rags.push(f.rag);
     } else if (f.state === 'thrown' ? f.th && f.th.on === p : f.alt > 0 && !f.aloft() && ledgeOf(f) === p) riders.push(f);
   }
   const its = items.filter(it => it.rest && it.alt > 0 && ledgeOf(it) === p);
@@ -538,6 +565,7 @@ function carryLedge(p, dx, dy) {
   for (const r of rags) {
     for (const k in r.pts) { const o = r.pts[k]; o.x += dx; o.px += dx; o.y += dy; o.py += dy; if (o.sx !== undefined) { o.sx += dx; o.sy += dy; } }
   }
+  for (const o of hung) if (o.x > p.x0 && o.x < p.x1) { o.x += dx; o.px += dx; }
   for (const it of its) { it.x += dx; it.alt -= dy; }
   for (const q of props) if (q.s === p) { q.x += dx; q.y += dy; }
   // A crack's lines may be shared with a knockout replay's record, so they are copied
@@ -559,7 +587,7 @@ function chipRests(o, b, on) {
 
 export {
   WALL, FLOOR, isFloor, layoutPlatforms, relandThrows, settleFx, platformAt, ledgeOf, surfaceOf, surfaceUnder, topY,
-  platformAlt, inAir, span, fits, placeOn, stopAtEnds, atWall, ceilingOver, inLedge, firstHitDown,
+  platformAlt, catchAlt, inAir, span, fits, placeOn, stopAtEnds, atWall, ceilingOver, inLedge, firstHitDown, ledgeBetween,
   chipLand, ragPlatform, ragOnLedge, ragCorners, ragFree, crackRoom, drawPlatforms, ledges, pickDrifts,
   resetDrift, driftReach, jumpAt, driftSetting, driftKeep, ledgeSnap, ledgePut, driftLedges
 };

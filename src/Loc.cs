@@ -36,6 +36,7 @@ namespace StickBrawl
             new string[] { "r.ladder", "Ladder", "Scala", "Escalera", "天梯", "はしご", "사다리" },
             new string[] { "r.survival", "Survival", "Sopravvivenza", "Supervivencia", "生存", "サバイバル", "서바이벌" },
             new string[] { "r.tournament", "Tournament", "Torneo", "Torneo", "锦标赛", "トーナメント", "토너먼트" },
+            new string[] { "r.random", "Random", "Casuale", "Aleatoria", "随机", "ランダム", "무작위" },
 
             new string[] { "b.plain", "Plain", "Semplice", "Liso", "纯色", "無地", "단색" },
             new string[] { "b.dojo", "Dojo", "Dojo", "Dojo", "道场", "道場", "도장" },
@@ -44,6 +45,7 @@ namespace StickBrawl
             new string[] { "b.daynight", "Day / Night", "Giorno / Notte", "Día / Noche", "昼夜", "昼/夜", "낮/밤" },
             new string[] { "b.arena", "Arena", "Arena", "Arena", "竞技场", "アリーナ", "아레나" },
             new string[] { "b.picture", "Picture", "Immagine", "Imagen", "图片", "画像", "그림" },
+            new string[] { "b.random", "Random every 3 rounds", "Casuale ogni 3 round", "Aleatorio cada 3 rondas", "每 3 回合随机", "3ラウンドごとにランダム", "3라운드마다 무작위" },
             new string[] { "pic.choose", "Choose a picture...", "Scegli un'immagine...", "Elegir una imagen...", "选择图片...", "画像を選ぶ...", "그림 선택..." },
             new string[] { "pic.bright", "Picture brightness", "Luminosità immagine", "Brillo de la imagen", "图片亮度", "画像の明るさ", "그림 밝기" },
 
@@ -62,7 +64,9 @@ namespace StickBrawl
             new string[] { "x.platforms", "Platforms", "Piattaforme", "Plataformas", "平台", "足場", "발판" },
             new string[] { "x.moving", "Moving platforms", "Piattaforme mobili", "Plataformas móviles", "移动平台", "動く足場", "움직이는 발판" },
             new string[] { "x.props", "Crates and barrels", "Casse e barili", "Cajas y barriles", "木箱和木桶", "木箱と樽", "상자와 통" },
-            new string[] { "x.items", "Items (staff, boomerang, heart)", "Oggetti (bastone, boomerang, cuore)", "Objetos (bastón, bumerán, corazón)", "道具（棍、回旋镖、心）", "アイテム（棒、ブーメラン、ハート）", "아이템(봉, 부메랑, 하트)" },
+            new string[] { "x.items", "Items (staff, boomerang, heart, bomb, hammer)", "Oggetti (bastone, boomerang, cuore, bomba, martello)", "Objetos (bastón, bumerán, corazón, bomba, martillo)", "道具（长棍、回旋镖、爱心、炸弹、铁锤）", "アイテム（棒、ブーメラン、ハート、爆弾、ハンマー）", "아이템(봉, 부메랑, 하트, 폭탄, 망치)" },
+            new string[] { "x.signature", "Signature styles", "Stili in firma", "Estilos propios", "专属流派", "専属流派", "전용 유파" },
+            new string[] { "x.headgear", "Head gear (headbands, masks, caps, topknots)", "Copricapi (fasce, maschere, cappelli, chignon)", "Tocados (cintas, máscaras, gorras, moños)", "头饰（头带、面具、帽子、发髻）", "頭飾り（鉢巻き、面、帽子、髷）", "머리 장식(머리띠, 가면, 모자, 상투)" },
             new string[] { "x.super", "Special moves", "Colpi speciali", "Golpes especiales", "必杀技", "必殺技", "필살기" },
             new string[] { "x.magic", "Magic", "Magia", "Magia", "魔法", "魔法", "마법" },
             new string[] { "x.ninja", "Ninjutsu", "Ninjutsu", "Ninjutsu", "忍术", "忍術", "닌술" },
